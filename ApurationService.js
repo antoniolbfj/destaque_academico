@@ -46,7 +46,7 @@ var ApurationService = (function () {
     var awards = awardMap[student.RA] || [];
     var occurrences = occurrenceMap[student.RA] || { all: [], active: [] };
     var status = occurrences.active.length ? 'INELEGÍVEL' : (awards.length ? 'PREMIADO' : 'EM APURAÇÃO');
-    return {
+    var result = {
       position: position,
       ra: student.RA,
       name: student.NOME,
@@ -85,6 +85,11 @@ var ApurationService = (function () {
           packageId: o.packageId || '', activeAtReferenceDate: RecordLifecycleService.occurrenceActive(o, referenceDate) };
       })
     };
+    if (context.regime === DataImportModel.TYPES.ANNUAL) {
+      result.annualAverage = student.MEDIA_ANUAL;
+      result.annualAveragePartial = student.MEDIA_ANUAL_PARCIAL;
+    }
+    return result;
   }
 
   function packageFor_(context, packageId) {

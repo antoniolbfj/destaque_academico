@@ -120,7 +120,7 @@ var ApurationEngine = (function () {
 
   /**
    * Regime anual: a estratégia é nativa do sistema.
-   * Para cada trimestre, calcula a média das notas das disciplinas do estudante.
+   * A Média Anual soma as médias trimestrais disponíveis, sem arredondamento intermediário.
    */
   function aggregateAnnual(rows) {
     var idx = DataImportModel.targetIndexMap(DataImportModel.TYPES.ANNUAL);
@@ -144,10 +144,14 @@ var ApurationEngine = (function () {
     });
     return Object.keys(byRa).map(function (ra) {
       var i = byRa[ra];
+      var trimesters = [average_(i.T1), average_(i.T2), average_(i.T3)];
+      var available = trimesters.filter(function (value) { return value !== null; });
       return {
         RA: i.RA, NOME: i.NOME, CURSO: i.CURSO, PERIODO_CURSO: i.PERIODO_CURSO, TURMA: i.TURMA,
         FREQUENCIA_GLOBAL: i.FREQUENCIA_GLOBAL, NUMERO_DISCIPLINAS: i.DISCIPLINAS,
-        MEDIA_1_TRIMESTRE: average_(i.T1), MEDIA_2_TRIMESTRE: average_(i.T2), MEDIA_3_TRIMESTRE: average_(i.T3)
+        MEDIA_1_TRIMESTRE: trimesters[0], MEDIA_2_TRIMESTRE: trimesters[1], MEDIA_3_TRIMESTRE: trimesters[2],
+        MEDIA_ANUAL: available.length ? available.reduce(function (sum, value) { return sum + value; }, 0) : null,
+        MEDIA_ANUAL_PARCIAL: available.length > 0 && available.length < trimesters.length
       };
     });
   }

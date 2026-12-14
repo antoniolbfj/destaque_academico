@@ -311,7 +311,8 @@
     function metricOptions_() {
       var r = state.workspace.context.regime;
       if (r === 'ANUAL') return [
-        ['trimester1Average','Média 1º trimestre'],['trimester2Average','Média 2º trimestre'],['trimester3Average','Média 3º trimestre'],['frequency','Frequência global (%)'],['subjectCount','Número de disciplinas']
+        ['trimester1Average','Média 1º trimestre'],['trimester2Average','Média 2º trimestre'],['trimester3Average','Média 3º trimestre'],
+        ['annualAverage','Média Anual'],['frequency','Frequência global (%)'],['subjectCount','Número de disciplinas']
       ];
       if (r === 'SEMESTRAL') return [
         ['average','Média das notas'],['semestersCompleted','Semestres cursados'],['expectedDisciplines','Disciplinas previstas'],['takenDisciplines','Disciplinas cursadas'],['minimum50Plus1','Mínimo 50% + 1'],['approvedDisciplines','Disciplinas aprovadas'],['failures','Reprovações'],['gradeSum','Somatório das notas']
@@ -472,11 +473,16 @@
     }
 
     function renderGenericTable_(rows, metric, regime) {
-      var html = '<table class="ap-table"><thead><tr><th>#</th><th class="ap-sortable" data-ap-sort="name">Estudante' + sortMark_('name') + '</th><th>Contexto</th><th class="ap-sortable" data-ap-sort="' + metric + '">' + UiUtil.escapeHtml(metricLabel_(metric)) + sortMark_(metric) + '</th><th class="ap-sortable" data-ap-sort="subjectCount">Disciplinas' + sortMark_('subjectCount') + '</th><th class="ap-sortable" data-ap-sort="status">Situação' + sortMark_('status') + '</th><th></th></tr></thead><tbody>';
+      var annual = regime === 'ANUAL' && metric === 'annualAverage';
+      var allPartial = annual && rows.length > 0 && rows.every(function (s) { return s.annualAveragePartial; });
+      var partialLabel = ' <small>Parcial</small>';
+      var title = UiUtil.escapeHtml(metricLabel_(metric)) + (allPartial ? partialLabel : '');
+      var html = '<table class="ap-table"><thead><tr><th>#</th><th class="ap-sortable" data-ap-sort="name">Estudante' + sortMark_('name') + '</th><th>Contexto</th><th class="ap-sortable" data-ap-sort="' + metric + '">' + title + sortMark_(metric) + '</th><th class="ap-sortable" data-ap-sort="subjectCount">Disciplinas' + sortMark_('subjectCount') + '</th><th class="ap-sortable" data-ap-sort="status">Situação' + sortMark_('status') + '</th><th></th></tr></thead><tbody>';
       rows.forEach(function (s,index) {
         var context = regime === 'ANUAL' ? 'Período ' + s.coursePeriod + ' · Turma ' + s.classGroup : (s.language || s.course) + ' · ' + (s.movement || '');
         var value = s[metric];
-        html += '<tr><td class="ap-rank">' + (index+1) + '</td><td class="ap-person"><strong>' + UiUtil.escapeHtml(s.name) + '</strong><small>' + UiUtil.escapeHtml(s.ra) + ' · ' + UiUtil.escapeHtml(s.course) + '</small></td><td>' + UiUtil.escapeHtml(context) + '</td><td class="ap-number">' + formatNumber_(value, metric === 'subjectCount' ? 0 : 2) + (metric === 'frequency' && value !== null ? '%' : '') + '</td><td class="ap-number">' + formatNumber_(s.subjectCount,0) + '</td><td>' + studentStatusHtml_(s) + '</td><td><button class="ap-analyze" data-ap-student="' + UiUtil.escapeAttr(s.ra) + '">Analisar</button></td></tr>';
+        var partial = annual && !allPartial && s.annualAveragePartial;
+        html += '<tr><td class="ap-rank">' + (index+1) + '</td><td class="ap-person"><strong>' + UiUtil.escapeHtml(s.name) + '</strong><small>' + UiUtil.escapeHtml(s.ra) + ' · ' + UiUtil.escapeHtml(s.course) + '</small></td><td>' + UiUtil.escapeHtml(context) + '</td><td class="ap-number">' + formatNumber_(value, metric === 'subjectCount' ? 0 : 2) + (metric === 'frequency' && value !== null ? '%' : '') + (partial ? partialLabel : '') + '</td><td class="ap-number">' + formatNumber_(s.subjectCount,0) + '</td><td>' + studentStatusHtml_(s) + '</td><td><button class="ap-analyze" data-ap-student="' + UiUtil.escapeAttr(s.ra) + '">Analisar</button></td></tr>';
       });
       return html + '</tbody></table>';
     }
@@ -633,7 +639,7 @@
     function awardAverage_(student, metricKey) {
       var regime = state.workspace.context.regime;
       if (regime === 'SEMESTRAL' || regime === 'CENID') return numericOrNull_(student.average);
-      if (regime === 'ANUAL' && ['trimester1Average','trimester2Average','trimester3Average'].indexOf(metricKey) >= 0) {
+      if (regime === 'ANUAL' && ['trimester1Average','trimester2Average','trimester3Average','annualAverage'].indexOf(metricKey) >= 0) {
         return numericOrNull_(student[metricKey]);
       }
       return null;

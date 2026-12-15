@@ -1,14 +1,42 @@
 var OccurrenceModel = (function () {
+  function registrationDate(now) {
+    return Utilities.formatDate(now ? new Date(now) : new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  }
+
+  function normalizeScope(value, required) {
+    var scope = TextUtil.text(value).toUpperCase();
+    // Registros anteriores à coluna ABRANGÊNCIA valem para todos os vínculos do CPF.
+    if (!scope && !required) return 'CPF';
+    if (scope !== 'RA' && scope !== 'CPF') throw new Error('Selecione a abrangência da ocorrência.');
+    return scope;
+  }
+
+  // A mesma consulta é usada na mesa e na validação dos registros salvos e pendentes.
+  function indexByStudent(records) {
+    var byRa = Object.create(null), byCpf = Object.create(null);
+    records.forEach(function (record) {
+      var local = normalizeScope(record.scope) === 'RA';
+      var index = local ? byRa : byCpf;
+      var key = local ? record.ra : PermanentRecordModel.studentKey(record.ra);
+      (index[key] || (index[key] = [])).push(record);
+    });
+    return function (ra) {
+      return (byRa[ra] || []).concat(byCpf[PermanentRecordModel.studentKey(ra)] || []);
+    };
+  }
+
   function normalize(data) {
     var source = data || {};
     var context = PermanentRecordModel.normalizeContext(source);
     return {
       id: TextUtil.text(source.id),
+      roundId: source.roundId || null,
       regime: context.regime,
       year: context.year,
       semester: context.semester,
       ra: TextUtil.text(source.ra).toUpperCase(),
       name: TextUtil.text(source.name),
+      scope: normalizeScope(source.scope),
       effectiveFrom: PermanentRecordModel.normalizeDateOnly(source.effectiveFrom),
       effectiveTo: PermanentRecordModel.normalizeOptionalDateOnly(source.effectiveTo),
       justification: TextUtil.text(source.justification),
@@ -28,6 +56,13 @@ var OccurrenceModel = (function () {
 
   function validate(data, options) {
     var opts = options || {};
+    if (opts.isNew) {
+      if (!TextUtil.text(data.effectiveTo)) throw new Error('Informe a data de fim da ocorrência.');
+      data = Object.assign({}, data, {
+        scope: normalizeScope(data.scope, true),
+        effectiveFrom: registrationDate(data.registeredAt)
+      });
+    }
     var record = normalize(data);
     if (opts.requireId && !record.id) throw new Error('Ocorrência inválida: ID não informado.');
     if (!record.ra) throw new Error('Informe o RA do estudante.');
@@ -39,5 +74,7 @@ var OccurrenceModel = (function () {
     return record;
   }
 
-  return Object.freeze({ normalize: normalize, validate: validate });
+  return Object.freeze({
+    normalize: normalize, validate: validate, registrationDate: registrationDate, indexByStudent: indexByStudent
+  });
 })();

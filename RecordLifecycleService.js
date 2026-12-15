@@ -1,11 +1,13 @@
 var RecordLifecycleService = (function () {
   function contextFromPayload_(payload) {
     var source = payload || {};
-    return PermanentRecordModel.normalizeContext({
+    var context = PermanentRecordModel.normalizeContext({
       regime: source.regime || source.dataType,
       year: source.year,
       semester: source.semester
     });
+    context.roundId = source.roundId || 1;
+    return context;
   }
 
   function isApurationAward_(record) {
@@ -15,9 +17,9 @@ var RecordLifecycleService = (function () {
   function recordsForContext_(context) {
     return {
       awardees: AwardeeDAO.list().filter(function (r) {
-        return isApurationAward_(r) && PermanentRecordModel.matchesContext(r, context);
+        return isApurationAward_(r) && PermanentRecordModel.matchesRound(r, context);
       }),
-      occurrences: OccurrenceDAO.list().filter(function (r) { return PermanentRecordModel.matchesContext(r, context); })
+      occurrences: OccurrenceDAO.list().filter(function (r) { return PermanentRecordModel.matchesRound(r, context); })
     };
   }
 
@@ -97,9 +99,8 @@ var RecordLifecycleService = (function () {
       var existingAwardees = AwardeeDAO.list({ bypassCache: true });
       var existingOccurrences = OccurrenceDAO.list({ bypassCache: true });
       var contextAwardees = existingAwardees.filter(function (r) {
-        return isApurationAward_(r) && PermanentRecordModel.matchesContext(r, context);
+        return isApurationAward_(r) && PermanentRecordModel.matchesRound(r, context);
       });
-      var contextOccurrences = existingOccurrences.filter(function (r) { return PermanentRecordModel.matchesContext(r, context); });
       var coursePeriods = context.regime === DataImportModel.TYPES.SEMESTRAL
         ? ApurationEngine.semestralCoursePeriodMap(ApurationDAO.readContext({ dataType: context.regime, year: context.year, semester: context.semester })) : {};
       var prizeMap = {};
@@ -111,21 +112,19 @@ var RecordLifecycleService = (function () {
       var newOccurrences = [];
       var now = PermanentRecordModel.nowIso();
 
-      var incomingOccurrencesByRa = {};
       (payload.occurrences || []).forEach(function (item) {
         var record = OccurrenceModel.validate({
-          id: Utilities.getUuid(), regime: context.regime, year: context.year, semester: context.semester,
-          ra: item.ra, name: item.name, effectiveFrom: item.effectiveFrom, effectiveTo: item.effectiveTo,
+          id: Utilities.getUuid(), regime: context.regime, year: context.year, semester: context.semester, roundId: context.roundId,
+          ra: item.ra, name: item.name, scope: item.scope, effectiveTo: item.effectiveTo,
           justification: item.justification, status: CONFIG.RECORD_STATUS.UNDER_REVIEW,
           registeredAt: now, registeredByEmail: actor.email, registeredByName: actor.name,
           publishedAt: '', publishedByEmail: '', publishedByName: '',
           approvedAt: '', approvedByEmail: '', approvedByName: '', packageId: packageId
-        }, { requireId: true });
+        }, { requireId: true, isNew: true });
         newOccurrences.push(record);
-        if (!incomingOccurrencesByRa[record.ra]) incomingOccurrencesByRa[record.ra] = [];
-        incomingOccurrencesByRa[record.ra].push(record);
       });
 
+      var occurrencesFor = OccurrenceModel.indexByStudent(existingOccurrences.concat(newOccurrences));
       (payload.awardees || []).forEach(function (item) {
         var prize = prizeMap[TextUtil.text(item.prizeId)];
         if (!prize || prize.status !== CONFIG.PRIZE_STATUS.ACTIVE || prize.category !== CONFIG.PRIZE_CATEGORIES.REGULAR) {
@@ -133,18 +132,18 @@ var RecordLifecycleService = (function () {
         }
         var ra = TextUtil.text(item.ra).toUpperCase();
         var key = ra + '|' + prize.id;
-        if (awardKeys[key]) throw new Error('O estudante ' + TextUtil.text(item.name) + ' já possui o prêmio "' + prize.description + '" neste contexto.');
+        if (awardKeys[key]) throw new Error('O estudante ' + TextUtil.text(item.name) + ' já possui o prêmio "' + prize.description + '" nesta rodada.');
 
-        var activeOccurrence = contextOccurrences.concat(incomingOccurrencesByRa[ra] || []).some(function (occ) {
+        var activeOccurrence = occurrencesFor(ra).some(function (occ) {
           return occurrenceActive_(occ, referenceDate);
         });
         if (activeOccurrence) {
-          throw new Error('O estudante ' + TextUtil.text(item.name) + ' possui ocorrência vigente na data de referência e não pode ser premiado enquanto esse registro estiver ativo.');
+          throw new Error('O estudante ' + TextUtil.text(item.name) + ' possui ocorrência vigente na data de referência. Verifique a abrangência em Analisar. Para premiar, exclua a ocorrência ou remova a decisão pendente do lote.');
         }
 
         var record = AwardeeModel.validate({
           id: Utilities.getUuid(), prizeId: prize.id, prize: prize.description, origin: CONFIG.AWARDEE_ORIGINS.APURATION,
-          regime: context.regime, year: context.year, semester: context.semester,
+          regime: context.regime, year: context.year, semester: context.semester, roundId: context.roundId,
           ra: ra, name: item.name, course: item.course,
           coursePeriod: context.regime === DataImportModel.TYPES.SEMESTRAL ? coursePeriods[ra] : item.coursePeriod,
           classGroup: item.classGroup, language: item.language, average: item.average, frequency: item.frequency,
@@ -160,11 +159,14 @@ var RecordLifecycleService = (function () {
         awardKeys[key] = true;
       });
 
-      newOccurrences.forEach(function (occ) {
-        if (occurrenceActive_(occ, referenceDate) && contextAwardees.some(function (award) { return award.ra === occ.ra; })) {
-          throw new Error('O estudante ' + occ.name + ' já possui premiação registrada e a ocorrência está vigente na data de referência. Reverta a premiação ou ajuste a vigência da ocorrência.');
-        }
-      });
+      if (newOccurrences.length) {
+        var newOccurrencesFor = OccurrenceModel.indexByStudent(newOccurrences);
+        contextAwardees.forEach(function (award) {
+          if (newOccurrencesFor(award.ra).some(function (occ) { return occurrenceActive_(occ, referenceDate); })) {
+            throw new Error('O estudante ' + award.name + ' já possui premiação nesta rodada. Reverta a premiação antes de registrar uma ocorrência vigente para esse vínculo.');
+          }
+        });
+      }
 
       AwardeeDAO.appendMany(newAwardees);
       OccurrenceDAO.appendMany(newOccurrences);

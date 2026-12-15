@@ -387,3 +387,68 @@ test('controller atualiza o menu imediatamente quando a última etapa termina', 
   for (let i = 0; i < 8; i++) h.context.runTopPlusInstallationStep(begin.runId);
   assert.deepEqual(h.menus.at(-1).items.map(i => i.handler), ['showInstallationStatus', 'showDeploymentGuide']);
 });
+
+test('instalação nova cria as abas e os cabeçalhos configurados na ordem de gravação', () => {
+  const h = installerCopy();
+  finish(h);
+  const names = Object.keys(h.config).filter(key => key.endsWith('_SHEET_NAME')).map(key => h.config[key]);
+  assert.deepEqual(Array.from(h.context.InstallationSchema.managedNames()).sort(), names.sort());
+  for (const key of Object.keys(h.config).filter(key => key.endsWith('_HEADERS'))) {
+    const sheet = h.ss.getSheetByName(h.config[key.replace(/_HEADERS$/, 'S_SHEET_NAME')]);
+    assert.ok(sheet, key);
+    assert.deepEqual(sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0], Object.values(h.config[key]), key);
+  }
+  assert.equal(h.ss.getRangeByName(h.config.INSTALLATION.SCHEMA_VERSION_RANGE).getValue(), h.config.INSTALLATION.SCHEMA_VERSION);
+});
+
+test('verificar duas vezes uma base anterior acrescenta ABRANGÊNCIA uma vez e preserva ocorrências', () => {
+  const h = installerCopy();
+  finish(h);
+  const sheet = h.ss.getSheetByName(h.config.OCCURRENCES_SHEET_NAME);
+  const version = h.ss.getRangeByName(h.config.INSTALLATION.SCHEMA_VERSION_RANGE);
+  const headers = Object.values(h.config.OCCURRENCE_HEADERS);
+  assert.equal(headers.at(-1), 'ABRANGÊNCIA');
+  const prior = headers.slice(0, -1);
+  sheet.getRange(1, headers.length).clearContent();
+  const row = prior.map(header => ({
+    'ID_OCORRÊNCIA': 'registro-1', REGIME: 'ANUAL', ANO: 2026, RA: 'A1', NOME: 'Teste',
+    'DATA_INÍCIO_EFEITO': '2026-01-01', JUSTIFICATIVA: 'Preservar', 'SITUAÇÃO': 'EM APURAÇÃO', ID_RODADA: 2
+  })[header] ?? '');
+  sheet.getRange(2, 1, 1, row.length).setValues([row]);
+  version.setValue('2.4.0');
+  assert.notEqual(version.getValue(), h.config.INSTALLATION.SCHEMA_VERSION);
+  assert.equal(h.context.InstallationSchema.validateAll(h.ss).ok, false);
+  assert.equal(h.service.verifyInstallation().ok, true);
+  assert.equal(version.getValue(), h.config.INSTALLATION.SCHEMA_VERSION);
+  assert.equal(sheet.getRange(2, headers.length).getValue(), '');
+  sheet.getRange(2, headers.length).setValue('RA');
+  assert.equal(h.service.verifyInstallation().ok, true);
+  assert.equal(sheet.getLastRow(), 2);
+  assert.deepEqual(sheet.getRange(1, 1, 2, sheet.getLastColumn()).getValues(), [headers, [...row, 'RA']]);
+});
+
+test('verificação interrompida não altera a versão nem substitui uma coluna ocupada', () => {
+  const h = installerCopy();
+  finish(h);
+  const version = h.ss.getRangeByName(h.config.INSTALLATION.SCHEMA_VERSION_RANGE);
+  version.setValue('2.4.0');
+  const sheet = h.ss.getSheetByName(h.config.OCCURRENCES_SHEET_NAME);
+  const cell = sheet.getRange(1, sheet.getLastColumn());
+  cell.setValue('DADO EXISTENTE');
+  assert.throws(() => h.service.verifyInstallation(), /ABRANGÊNCIA/);
+  assert.equal(cell.getValue(), 'DADO EXISTENTE');
+  assert.equal(version.getValue(), '2.4.0');
+});
+
+test('o instalador só registra a versão atual após validar a instalação inteira', () => {
+  const h = installerCopy();
+  finish(h);
+  const version = h.ss.getRangeByName(h.config.INSTALLATION.SCHEMA_VERSION_RANGE);
+  version.setValue('2.4.0');
+  h.failReports(true);
+  assert.throws(() => h.service.verifyInstallation(), /Falha de relatório simulada/);
+  assert.equal(version.getValue(), '2.4.0');
+  h.failReports(false);
+  h.service.verifyInstallation();
+  assert.equal(version.getValue(), h.config.INSTALLATION.SCHEMA_VERSION);
+});

@@ -6,7 +6,7 @@ var ApurationService = (function () {
     var year = DataImportModel.normalizeYear(source.year);
     var semester = source.semester === '' || source.semester === null || source.semester === undefined ? null : Number(source.semester);
     if (schema.requiresSemester && semester !== 1 && semester !== 2) throw new Error('Informe o semestre.');
-    return { dataType: type, regime: type, year: year, semester: schema.requiresSemester ? semester : null };
+    return { dataType: type, regime: type, year: year, semester: schema.requiresSemester ? semester : null, roundId: source.roundId || 1 };
   }
 
   function activePrizeList_() {
@@ -15,23 +15,30 @@ var ApurationService = (function () {
     });
   }
 
-  function occurrenceStatusMap_(context, referenceDate) {
-    var map = {};
-    OccurrenceDAO.list().filter(function (r) { return PermanentRecordModel.matchesContext(r, context); }).forEach(function (r) {
-      if (!map[r.ra]) map[r.ra] = { all: [], active: [] };
-      map[r.ra].all.push(r);
-      if (RecordLifecycleService.occurrenceActive(r, referenceDate)) map[r.ra].active.push(r);
+  function awardHistory_(ra) {
+    var key = PermanentRecordModel.studentKey(ra);
+    return AwardeeDAO.list().filter(function (r) {
+      return PermanentRecordModel.studentKey(r.ra) === key;
+    }).sort(function (a, b) {
+      return Number(b.year) - Number(a.year) || Number(b.semester || 0) - Number(a.semester || 0) ||
+        TextUtil.localeComparePt(b.registeredAt, a.registeredAt);
+    }).map(function (a) {
+      return {
+        id: a.id, prize: a.prize, ra: a.ra, course: a.course, regime: a.regime,
+        year: a.year, semester: a.semester, roundId: a.roundId, status: a.status, origin: a.origin,
+        classificationIndicator: a.classificationIndicator, classificationValue: a.classificationValue,
+        average: a.average, position: a.position, justification: a.justification
+      };
     });
-    return map;
   }
 
   function awardMap_(context) {
-    var map = {};
+    var map = Object.create(null);
     // A Mesa regular enxerga somente concessões originadas nela própria.
     // Prêmios complementares e extraordinários não podem bloquear nem alterar
     // o estado visual da apuração acadêmica regular.
     AwardeeDAO.list().filter(function (r) {
-      return r.origin === CONFIG.AWARDEE_ORIGINS.APURATION && PermanentRecordModel.matchesContext(r, context);
+      return r.origin === CONFIG.AWARDEE_ORIGINS.APURATION && PermanentRecordModel.matchesRound(r, context);
     }).forEach(function (r) {
       if (!map[r.ra]) map[r.ra] = [];
       map[r.ra].push(r);
@@ -39,13 +46,21 @@ var ApurationService = (function () {
     return map;
   }
 
-  function publicStudent_(student, context, referenceDate, packageData, awardMap, occurrenceMap, position) {
+  function publicStudent_(student, context, referenceDate, packageData, awardMap, occurrencesFor, position) {
     var criteria = packageData && packageData.package
       ? CriteriaEngine.evaluate(student, packageData.package.rules || [], packageData.parameters || [])
       : { active: false, passed: false, passedCount: 0, ruleCount: 0, details: [] };
     var awards = awardMap[student.RA] || [];
-    var occurrences = occurrenceMap[student.RA] || { all: [], active: [] };
-    var status = occurrences.active.length ? 'INELEGÍVEL' : (awards.length ? 'PREMIADO' : 'EM APURAÇÃO');
+    var occurrences = occurrencesFor(student.RA).map(function (o) {
+      return {
+        id: o.id, ra: o.ra, scope: o.scope, regime: o.regime, year: o.year, semester: o.semester,
+        roundId: o.roundId, effectiveFrom: o.effectiveFrom, effectiveTo: o.effectiveTo,
+        justification: o.justification, status: o.status, packageId: o.packageId || '',
+        activeAtReferenceDate: RecordLifecycleService.occurrenceActive(o, referenceDate)
+      };
+    });
+    var blocked = occurrences.some(function (o) { return o.activeAtReferenceDate; });
+    var status = blocked ? 'DESCLASSIFICADO' : (awards.length ? 'PREMIADO' : 'EM APURAÇÃO');
     var result = {
       position: position,
       ra: student.RA,
@@ -80,10 +95,7 @@ var ApurationService = (function () {
         classificationIndicator: a.classificationIndicator, classificationValue: a.classificationValue,
         position: a.position, justification: a.justification, packageId: a.packageId || ''
       }; }),
-      occurrences: occurrences.all.map(function (o) {
-        return { id: o.id, effectiveFrom: o.effectiveFrom, effectiveTo: o.effectiveTo, justification: o.justification, status: o.status,
-          packageId: o.packageId || '', activeAtReferenceDate: RecordLifecycleService.occurrenceActive(o, referenceDate) };
-      })
+      occurrences: occurrences
     };
     if (context.regime === DataImportModel.TYPES.ANNUAL) {
       result.annualAverage = student.MEDIA_ANUAL;
@@ -142,7 +154,8 @@ var ApurationService = (function () {
     var matrixRows = context.dataType === DataImportModel.TYPES.SEMESTRAL ? ApurationDAO.readMatrixRows() : [];
     var students = ApurationEngine.aggregate(context.dataType, rows, matrixRows, referenceDate, runtimeConfig);
     var awards = awardMap_(context);
-    var occurrences = occurrenceStatusMap_(context, referenceDate);
+    var occurrencesFor = OccurrenceModel.indexByStudent(OccurrenceDAO.list());
+    var personIds = Object.create(null);
     var lifecycle = RecordLifecycleService.statusSummary(context);
 
     students.sort(function (a, b) {
@@ -162,6 +175,7 @@ var ApurationService = (function () {
         raCount: students.length
       },
       referenceDate: referenceDate,
+      registrationDate: OccurrenceModel.registrationDate(),
       lifecycle: lifecycle,
       prizes: activePrizeList_(),
       criteria: {
@@ -171,7 +185,11 @@ var ApurationService = (function () {
         fields: packageData.fields
       },
       students: students.map(function (student, index) {
-        return publicStudent_(student, context, referenceDate, packageData, awards, occurrences, index + 1);
+        var row = publicStudent_(student, context, referenceDate, packageData, awards, occurrencesFor, index + 1);
+        // Identificador local para validar o lote sem enviar um campo CPF para o navegador.
+        var key = PermanentRecordModel.studentKey(student.RA);
+        row.personId = personIds[key] || (personIds[key] = index + 1);
+        return row;
       }),
       excludedComponents: runtimeConfig.excludedComponents || []
     };
@@ -192,7 +210,10 @@ var ApurationService = (function () {
         return value;
       });
     });
-    return { headers: schema.targetHeaders.slice(), rows: serializableRows };
+    return {
+      headers: schema.targetHeaders.slice(), rows: serializableRows,
+      awardHistory: rows.length ? awardHistory_(ra) : []
+    };
   }
 
   function saveDecisions(actor, payload) {

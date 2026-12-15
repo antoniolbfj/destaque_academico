@@ -19,16 +19,6 @@ var SchemaMigrationService = (function () {
     ];
   }
 
-  function occurrenceHeaders_() {
-    var h = CONFIG.OCCURRENCE_HEADERS;
-    return [
-      h.ID, h.REGIME, h.YEAR, h.SEMESTER, h.RA, h.NAME, h.EFFECTIVE_FROM, h.EFFECTIVE_TO,
-      h.JUSTIFICATION, h.STATUS, h.REGISTERED_AT, h.REGISTERED_BY_EMAIL, h.REGISTERED_BY_NAME,
-      h.PUBLISHED_AT, h.PUBLISHED_BY_EMAIL, h.PUBLISHED_BY_NAME, h.APPROVED_AT,
-      h.APPROVED_BY_EMAIL, h.APPROVED_BY_NAME, h.PACKAGE_ID
-    ];
-  }
-
   function samePrefix_(current, expected) {
     if (current.length < expected.length) return false;
     for (var i = 0; i < expected.length; i++) {
@@ -63,6 +53,9 @@ var SchemaMigrationService = (function () {
 
   function migrateSheet_(sheetName, expectedHeaders) {
     var sheet = SpreadsheetGateway.getSheet(sheetName, true);
+    if (sheetName === CONFIG.OCCURRENCES_SHEET_NAME && sheet.getLastRow() > 0) {
+      return InstallationSchema.ensureOccurrenceScope(sheet, expectedHeaders);
+    }
     var lastRow = Math.max(1, sheet.getLastRow());
     var lastColumn = Math.max(1, sheet.getLastColumn());
     var matrix = sheet.getRange(1, 1, lastRow, lastColumn).getValues();
@@ -250,7 +243,7 @@ var SchemaMigrationService = (function () {
     var result = [
       migrateSheet_(CONFIG.PRIZES_SHEET_NAME, prizeHeaders_()),
       migrateSheet_(CONFIG.AWARDEES_SHEET_NAME, awardeeHeaders_()),
-      migrateSheet_(CONFIG.OCCURRENCES_SHEET_NAME, occurrenceHeaders_())
+      migrateSheet_(CONFIG.OCCURRENCES_SHEET_NAME, InstallationSchema.occurrenceHeaders())
     ];
     PrizeDAO.invalidateCache();
     AwardeeDAO.invalidateCache();

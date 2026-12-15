@@ -95,6 +95,18 @@ var PermanentRecordModel = (function () {
       (context.regime !== 'SEMESTRAL' || Number(record.semester) === Number(context.semester));
   }
 
+  // A parte anterior ao vínculo identifica a pessoa. Não agrupar RAs desconhecidos.
+  function studentKey(ra) {
+    var value = TextUtil.text(ra).toUpperCase();
+    var cpf = /^(\d{11}|\d{3}\.\d{3}\.\d{3}-?\d{2})(?:\s*-|$)/.exec(value);
+    return cpf ? 'CPF|' + cpf[1].replace(/\D/g, '') : 'RA|' + value;
+  }
+
+  function matchesRound(record, context) {
+    return matchesContext(record, context) &&
+      (!record.roundId || Number(record.roundId) === Number(context.roundId || 1));
+  }
+
   function matchesFilters(record, filters) {
     var f = filters || {};
     if (TextUtil.text(f.regime) && record.regime !== TextUtil.text(f.regime).toUpperCase()) return false;
@@ -118,6 +130,8 @@ var PermanentRecordModel = (function () {
     normalizeContext: normalizeContext,
     contextKey: contextKey,
     matchesContext: matchesContext,
+    matchesRound: matchesRound,
+    studentKey: studentKey,
     matchesFilters: matchesFilters,
     nowIso: nowIso
   });

@@ -11,7 +11,7 @@
       guardMode: '',
       transitionArmed: '',
       transitionArmedUntil: 0,
-      occurrenceWithoutEndConfirmed: false,
+      positions: Object.create(null),
       refreshQueued: false,
       studentRequest: 0,
       prizeRevision: 0,
@@ -161,6 +161,7 @@
       return {
         dataType: state.workspace.context.dataType,
         regime: state.workspace.context.regime,
+        roundId: state.workspace.context.roundId,
         year: state.workspace.context.year,
         semester: state.workspace.context.semester,
         referenceDate: state.workspace.referenceDate,
@@ -245,7 +246,7 @@
       if (!busy && !processing && state.workspace) {
         renderPackageOptions_();
         ['apStagePrize','apStageOccurrence'].forEach(function (id) {
-          var el = document.getElementById(id); if (el) el.disabled = lifecycleStatus_() !== 'EM APURAÇÃO';
+          var el = document.getElementById(id); if (el) el.disabled = lifecycleStatus_() !== 'EM APURAÇÃO' || el.dataset.blocked === 'true';
         });
       }
       document.getElementById('apResumeTransition').disabled = Boolean(busy);
@@ -267,12 +268,12 @@
       renderPending_();
     }
 
-    function renderWorkspace_() {
+    function renderWorkspace_(keepFilters) {
       var w = state.workspace;
       if (!w) return;
       document.getElementById('apReferenceDate').value = w.referenceDate || '';
       renderPackageOptions_();
-      renderFilterOptions_();
+      if (!keepFilters) renderFilterOptions_();
       renderTop_();
       renderTable_();
       renderPending_();
@@ -391,16 +392,12 @@
       var period = document.getElementById('apPeriod').value;
       var extra = document.getElementById('apExtra');
       var extraValue = extra.value, extraField = extra.dataset.field;
-      var regime = w.context.regime;
       students = students.filter(function (s) {
-        var hay = (s.name + ' ' + s.ra + ' ' + s.course).toLocaleLowerCase('pt-BR');
-        var periodValue = s.coursePeriod;
-        return (!q || hay.indexOf(q) >= 0) && (!period || String(periodValue) === String(period)) && (!extraValue || String(s[extraField]) === String(extraValue));
+        return (!period || String(s.coursePeriod) === String(period)) && (!extraValue || String(s[extraField]) === String(extraValue));
       });
       var metric = document.getElementById('apMetric').value;
-      var field = state.sort.field || metric;
-      var direction = state.sort.direction || 'desc';
-      students.sort(function (a,b) {
+      var group = document.getElementById('apGroup').value;
+      function compare(a, b, field, direction) {
         var av = a[field], bv = b[field];
         if (typeof av === 'number' || typeof bv === 'number' || (!isNaN(Number(av)) && !isNaN(Number(bv)) && av !== '' && bv !== '')) {
           var an = av === null || av === undefined || av === '' ? -Infinity : Number(av);
@@ -408,8 +405,27 @@
           return (an-bn) * (direction === 'asc' ? 1 : -1);
         }
         return String(av || '').localeCompare(String(bv || ''), 'pt-BR', { sensitivity:'base' }) * (direction === 'asc' ? 1 : -1);
+      }
+      // A posição pertence ao grupo e ao indicador. A busca e a ordem visual não renumeram os alunos.
+      students.sort(function (a, b) { return compare(a, b, metric, 'desc'); });
+      var ranks = Object.create(null);
+      state.positions = Object.create(null);
+      students.forEach(function (s) {
+        var key = group ? groupKey_(s, group) : '';
+        ranks[key] = (ranks[key] || 0) + 1;
+        s.position = state.positions[s.ra] = ranks[key];
       });
+      if (q) students = students.filter(function (s) {
+        return (s.name + ' ' + s.ra + ' ' + s.course).toLocaleLowerCase('pt-BR').indexOf(q) >= 0;
+      });
+      if (state.sort.field) {
+        students.sort(function (a, b) { return compare(a, b, state.sort.field, state.sort.direction); });
+      }
       return students;
+    }
+
+    function groupKey_(s, group) {
+      return String(s[group] === null || s[group] === undefined || s[group] === '' ? 'Sem valor' : s[group]);
     }
 
     function metricLabel_(key) {
@@ -424,9 +440,13 @@
     function sortMark_(field) { return state.sort.field === field ? '<span class="ap-sort-mark">' + (state.sort.direction === 'asc' ? '▲' : '▼') + '</span>' : ''; }
 
     function studentStatusHtml_(s) {
-      var cls = s.status === 'PREMIADO' ? 'ap-awarded' : (s.status === 'INELEGÍVEL' ? 'ap-ineligible' : 'ap-neutral');
+      var cls = s.status === 'PREMIADO' ? 'ap-awarded' : (s.status === 'DESCLASSIFICADO' ? 'ap-ineligible' : 'ap-neutral');
       var pending = state.pending.filter(function (p) { return p.ra === s.ra; }).length;
+      var hasAward = s.status === 'DESCLASSIFICADO' && (s.awards || []).length > 0;
       return '<span class="ap-status ' + cls + '">' + UiUtil.escapeHtml(s.status || 'EM APURAÇÃO') + '</span>' +
+        (hasAward ? '<small class="ap-occur-note">Prêmio registrado nesta rodada</small>' : '') +
+        ((s.occurrences || []).length ? '<small class="ap-occur-note">' +
+          (s.status === 'DESCLASSIFICADO' ? 'Ocorrência vigente' : 'Ocorrência fora da vigência') + '</small>' : '') +
         (pending ? '<small>' + pending + ' decisão(ões) no lote — não salva(s)</small>' : '');
     }
 
@@ -441,8 +461,8 @@
       document.getElementById('apTableMeta').textContent = students.length + ' estudante(s) após os filtros · clique nos títulos para ordenar';
       var grouped = { '__all': students };
       if (group) {
-        grouped = {};
-        students.forEach(function (s) { var key = String(s[group] === null || s[group] === undefined || s[group] === '' ? 'Sem valor' : s[group]); (grouped[key] || (grouped[key] = [])).push(s); });
+        grouped = Object.create(null);
+        students.forEach(function (s) { var key = groupKey_(s, group); (grouped[key] || (grouped[key] = [])).push(s); });
       }
       var html = '';
       Object.keys(grouped).forEach(function (groupName) {
@@ -463,9 +483,9 @@
       var head = [
         ['name','Estudante'],['coursePeriod','Período'],['semestersCompleted','Semestres'],['expectedDisciplines','Previstas'],['takenDisciplines','Cursadas'],['minimum50Plus1','Mín. 50%+1'],['approvedDisciplines','Aprovadas'],['failures','Reprov.'],['average','Média'],['criteriaLabel','Critérios']
       ];
-      var html = '<table class="ap-table is-semestral"><thead><tr><th>#</th>' + head.map(function (h) { return '<th class="ap-sortable" data-ap-sort="' + h[0] + '">' + h[1] + sortMark_(h[0]) + '</th>'; }).join('') + '<th class="ap-sortable" data-ap-sort="status">Situação' + sortMark_('status') + '</th><th class="ap-table-actions">Ações</th></tr></thead><tbody>';
-      rows.forEach(function (s,index) {
-        html += '<tr><td class="ap-rank">' + (index+1) + '</td>' +
+      var html = '<table class="ap-table is-semestral"><thead><tr><th title="Posição no ranking" aria-label="Posição no ranking">Pos.</th>' + head.map(function (h) { return '<th class="ap-sortable" data-ap-sort="' + h[0] + '">' + h[1] + sortMark_(h[0]) + '</th>'; }).join('') + '<th class="ap-sortable" data-ap-sort="status">Situação' + sortMark_('status') + '</th><th class="ap-table-actions">Ações</th></tr></thead><tbody>';
+      rows.forEach(function (s) {
+        html += '<tr><td class="ap-rank">' + s.position + 'º</td>' +
           '<td class="ap-person"><strong>' + UiUtil.escapeHtml(s.name) + '</strong><small>' + UiUtil.escapeHtml(s.ra) + ' · ' + UiUtil.escapeHtml(s.course) + '</small></td>' +
           '<td class="ap-number">' + formatNumber_(s.coursePeriod,0) + '</td><td class="ap-number">' + formatNumber_(s.semestersCompleted,0) + '</td><td class="ap-number">' + formatNumber_(s.expectedDisciplines,0) + '</td><td class="ap-number">' + formatNumber_(s.takenDisciplines,0) + '</td><td class="ap-number">' + formatNumber_(s.minimum50Plus1,1) + '</td><td class="ap-number">' + formatNumber_(s.approvedDisciplines,0) + '</td><td class="ap-number">' + formatNumber_(s.failures,0) + '</td><td class="ap-number">' + formatNumber_(s.average,2) + '</td><td>' + criteriaHtml_(s) + '</td><td>' + studentStatusHtml_(s) + '</td><td class="ap-table-actions"><button type="button" class="ap-analyze" data-ap-student="' + UiUtil.escapeAttr(s.ra) + '">Analisar</button></td></tr>';
       });
@@ -477,12 +497,12 @@
       var allPartial = annual && rows.length > 0 && rows.every(function (s) { return s.annualAveragePartial; });
       var partialLabel = ' <small>Parcial</small>';
       var title = UiUtil.escapeHtml(metricLabel_(metric)) + (allPartial ? partialLabel : '');
-      var html = '<table class="ap-table"><thead><tr><th>#</th><th class="ap-sortable" data-ap-sort="name">Estudante' + sortMark_('name') + '</th><th>Contexto</th><th class="ap-sortable" data-ap-sort="' + metric + '">' + title + sortMark_(metric) + '</th><th class="ap-sortable" data-ap-sort="subjectCount">Disciplinas' + sortMark_('subjectCount') + '</th><th class="ap-sortable" data-ap-sort="status">Situação' + sortMark_('status') + '</th><th></th></tr></thead><tbody>';
-      rows.forEach(function (s,index) {
+      var html = '<table class="ap-table"><thead><tr><th title="Posição no ranking" aria-label="Posição no ranking">Pos.</th><th class="ap-sortable" data-ap-sort="name">Estudante' + sortMark_('name') + '</th><th>Contexto</th><th class="ap-sortable" data-ap-sort="' + metric + '">' + title + sortMark_(metric) + '</th><th class="ap-sortable" data-ap-sort="subjectCount">Disciplinas' + sortMark_('subjectCount') + '</th><th class="ap-sortable" data-ap-sort="status">Situação' + sortMark_('status') + '</th><th></th></tr></thead><tbody>';
+      rows.forEach(function (s) {
         var context = regime === 'ANUAL' ? 'Período ' + s.coursePeriod + ' · Turma ' + s.classGroup : (s.language || s.course) + ' · ' + (s.movement || '');
         var value = s[metric];
         var partial = annual && !allPartial && s.annualAveragePartial;
-        html += '<tr><td class="ap-rank">' + (index+1) + '</td><td class="ap-person"><strong>' + UiUtil.escapeHtml(s.name) + '</strong><small>' + UiUtil.escapeHtml(s.ra) + ' · ' + UiUtil.escapeHtml(s.course) + '</small></td><td>' + UiUtil.escapeHtml(context) + '</td><td class="ap-number">' + formatNumber_(value, metric === 'subjectCount' ? 0 : 2) + (metric === 'frequency' && value !== null ? '%' : '') + (partial ? partialLabel : '') + '</td><td class="ap-number">' + formatNumber_(s.subjectCount,0) + '</td><td>' + studentStatusHtml_(s) + '</td><td><button class="ap-analyze" data-ap-student="' + UiUtil.escapeAttr(s.ra) + '">Analisar</button></td></tr>';
+        html += '<tr><td class="ap-rank">' + s.position + 'º</td><td class="ap-person"><strong>' + UiUtil.escapeHtml(s.name) + '</strong><small>' + UiUtil.escapeHtml(s.ra) + ' · ' + UiUtil.escapeHtml(s.course) + '</small></td><td>' + UiUtil.escapeHtml(context) + '</td><td class="ap-number">' + formatNumber_(value, metric === 'subjectCount' ? 0 : 2) + (metric === 'frequency' && value !== null ? '%' : '') + (partial ? partialLabel : '') + '</td><td class="ap-number">' + formatNumber_(s.subjectCount,0) + '</td><td>' + studentStatusHtml_(s) + '</td><td><button class="ap-analyze" data-ap-student="' + UiUtil.escapeAttr(s.ra) + '">Analisar</button></td></tr>';
       });
       return html + '</tbody></table>';
     }
@@ -504,9 +524,7 @@
 
     async function openStudent_(ra) {
       var student = studentByRa_(ra); if (!student) return;
-      var request = ++state.studentRequest;
       state.selectedRa = ra;
-      state.occurrenceWithoutEndConfirmed = false;
       document.getElementById('apStudentName').textContent = student.name;
       document.getElementById('apStudentSubtitle').textContent = student.ra + ' · ' + state.workspace.dataSet.label;
       renderStudentSummary_(student);
@@ -517,19 +535,30 @@
       document.getElementById('apStudentBackdrop').hidden = false;
       document.getElementById('apStudentDrawer').classList.add('is-open');
       document.getElementById('apStudentDrawer').setAttribute('aria-hidden','false');
+      await loadStudentDetails_(ra);
+    }
+
+    async function loadStudentDetails_(ra) {
+      var request = ++state.studentRequest;
+      var history = document.getElementById('apHistoryTab');
+      history.innerHTML = '<div class="ap-loading">Carregando histórico…</div>';
       try {
         var payload = currentContext_(); payload.ra = ra;
         var details = await ApiClient.authenticatedCall('getApurationStudentDetails', payload);
         if (request !== state.studentRequest || state.selectedRa !== ra) return;
         renderStudentDetails_(details);
+        renderAwardHistory_(details.awardHistory || []);
       } catch (error) {
         if (request !== state.studentRequest || state.selectedRa !== ra) return;
+        history.innerHTML = '<div class="ap-empty">Não foi possível consultar o histórico. Abra a análise novamente.</div>';
         document.getElementById('apStudentDetails').innerHTML = '<div class="ap-empty">' + UiUtil.escapeHtml(UiUtil.actionableErrorMessage(error)) + '</div>';
       }
     }
 
     function closeStudent_() {
       state.studentRequest++;
+      state.selectedRa = '';
+      document.getElementById('apHistoryTab').textContent = '';
       document.getElementById('apStudentBackdrop').hidden = true;
       document.getElementById('apStudentDrawer').classList.remove('is-open');
       document.getElementById('apStudentDrawer').setAttribute('aria-hidden','true');
@@ -538,11 +567,12 @@
     function selectStudentTab_(tab) {
       document.querySelectorAll('[data-ap-tab]').forEach(function (b) { b.classList.toggle('is-active', b.dataset.apTab === tab); });
       document.getElementById('apAcademicTab').classList.toggle('is-active', tab === 'academic');
+      document.getElementById('apHistoryTab').classList.toggle('is-active', tab === 'history');
       document.getElementById('apDecisionTab').classList.toggle('is-active', tab === 'decision');
     }
 
     function renderStudentSummary_(s) {
-      var boxes = [['Curso',s.course],['Situação',s.status]];
+      var boxes = [['Curso',s.course],['Posição',state.positions[s.ra] ? state.positions[s.ra] + 'º' : '—'],['Situação',s.status]];
       if (state.workspace.context.regime === 'SEMESTRAL') boxes.push(['Período',s.coursePeriod],['Semestres cursados',s.semestersCompleted],['Previstas',s.expectedDisciplines],['Cursadas',s.takenDisciplines],['Critérios',criteriaLabel_(s)]);
       else if (state.workspace.context.regime === 'ANUAL') boxes.push(['Período',s.coursePeriod],['Turma',s.classGroup],['Frequência',formatNumber_(s.frequency,2)+'%'],['Disciplinas',s.subjectCount]);
       else boxes.push(['Idioma',s.language],['Movimento',s.movement],['Média',formatNumber_(s.average,2)],['Disciplinas',s.subjectCount]);
@@ -590,14 +620,54 @@
       host.innerHTML = html;
     }
 
+    function recordPeriod_(r) {
+      return [r.regime, r.year ? r.year + (r.semester ? '/' + r.semester : '') : '',
+        r.roundId && (!r.origin || r.origin === 'MESA_APURACAO') ? 'Rodada ' + r.roundId : ''].filter(Boolean).join(' · ');
+    }
+
+    function renderAwardHistory_(records) {
+      var origins = { MESA_APURACAO: 'Mesa de apuração', PREMIADOS: 'Prêmio complementar', CADASTRO_MANUAL: 'Cadastro manual' };
+      document.getElementById('apHistoryTab').innerHTML = records.map(function (a) {
+        var metric = a.classificationIndicator && a.classificationValue != null
+          ? a.classificationIndicator + ' · ' + formatNumber_(a.classificationValue, 2)
+          : (a.average != null ? 'Média ' + formatNumber_(a.average, 2) : '');
+        var summary = [recordPeriod_(a), a.course, 'RA ' + a.ra].filter(Boolean).join(' · ');
+        var detail = [origins[a.origin] || a.origin, a.status, a.position ? a.position + 'º lugar' : '', metric].filter(Boolean).join(' · ');
+        return '<article class="ap-decision-card"><h4>' + UiUtil.escapeHtml(a.prize) + '</h4>' +
+          '<div>' + UiUtil.escapeHtml(summary) + '</div><small>' + UiUtil.escapeHtml(detail) + '</small>' +
+          (a.justification ? '<div>' + UiUtil.escapeHtml(a.justification) + '</div>' : '') + '</article>';
+      }).join('') || '<div class="ap-empty">Nenhuma premiação registrada para este estudante.</div>';
+    }
+
+    function scopeLabel_(scope) {
+      return scope === 'RA' ? 'Somente este RA' : 'Todos os RAs do CPF';
+    }
+
+    function dateLabel_(iso) {
+      return iso ? iso.split('-').reverse().join('/') : '';
+    }
+
     function renderStudentExisting_(s) {
       var parts = [];
       (s.awards || []).forEach(function (a) {
         var snapshot = a.classificationIndicator ? ' · ' + UiUtil.escapeHtml(a.classificationIndicator) + ': ' + UiUtil.escapeHtml(a.classificationValue === null || a.classificationValue === undefined ? '—' : a.classificationValue) : '';
         parts.push('Prêmio: <strong>' + UiUtil.escapeHtml(a.prize) + '</strong> (' + UiUtil.escapeHtml(a.status) + ')' + snapshot + (a.justification ? ' · ' + UiUtil.escapeHtml(a.justification) : ''));
       });
-      (s.occurrences || []).forEach(function (o) { parts.push('Ocorrência: <strong>' + UiUtil.escapeHtml(o.effectiveFrom) + (o.effectiveTo ? ' a ' + UiUtil.escapeHtml(o.effectiveTo) : ' sem data de fim') + '</strong> · ' + UiUtil.escapeHtml(o.justification)); });
-      state.pending.filter(function (p) { return p.ra === s.ra; }).forEach(function (p) { parts.push('<em>Não salvo:</em> ' + (p.kind === 'awardee' ? 'prêmio ' + UiUtil.escapeHtml(p.prize) : 'ocorrência a partir de ' + UiUtil.escapeHtml(p.effectiveFrom))); });
+      (s.occurrences || []).forEach(function (o) {
+        var stateLabel = o.activeAtReferenceDate ? 'Vigente' :
+          (o.effectiveFrom > state.workspace.referenceDate ? 'Ainda não iniciada' : 'Encerrada');
+        var dates = dateLabel_(o.effectiveFrom) + (o.effectiveTo ? ' a ' + dateLabel_(o.effectiveTo) : ' sem data de fim');
+        parts.push('<strong>Ocorrência · ' + stateLabel + '</strong> · ' + UiUtil.escapeHtml(dates) +
+          '<br>' + UiUtil.escapeHtml([scopeLabel_(o.scope), 'RA ' + o.ra, recordPeriod_(o), o.status].join(' · ')) +
+          '<br>' + UiUtil.escapeHtml(o.justification));
+      });
+      state.pending.filter(function (p) {
+        return p.kind === 'occurrence' ? appliesTo_(p, s) : p.ra === s.ra;
+      }).forEach(function (p) {
+        var info = p.kind === 'awardee' ? 'prêmio ' + p.prize :
+          'ocorrência · ' + scopeLabel_(p.scope) + ' · ' + dateLabel_(p.effectiveFrom) + ' a ' + dateLabel_(p.effectiveTo);
+        parts.push('<em>Não salvo:</em> ' + UiUtil.escapeHtml(info));
+      });
       document.getElementById('apStudentExisting').innerHTML = parts.length ? '<div class="ap-existing-records">' + parts.join('<br>') + '</div>' : '';
     }
 
@@ -606,25 +676,56 @@
       document.getElementById('apStudentDetails').innerHTML = '<table class="ap-detail-table"><thead><tr>' + headers.map(function (h) { return '<th>' + UiUtil.escapeHtml(h) + '</th>'; }).join('') + '</tr></thead><tbody>' + rows.map(function (row) { return '<tr>' + headers.map(function (_,i) { return '<td>' + UiUtil.escapeHtml(row[i] === null || row[i] === undefined ? '' : row[i]) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table>';
     }
 
+    function appliesTo_(occ, student) {
+      if (occ.ra === student.ra) return true;
+      var source = occ.scope === 'CPF' && studentByRa_(occ.ra);
+      return Boolean(source && source.personId && source.personId === student.personId);
+    }
+
+    function activeDraft_(occ) {
+      var date = state.workspace.referenceDate;
+      return occ.effectiveFrom <= date && date <= occ.effectiveTo;
+    }
+
+    function prizeBlock_(student) {
+      if (student.status === 'DESCLASSIFICADO') {
+        return 'Há uma ocorrência vigente na data de referência. Para premiar, exclua o registro no menu Ocorrências.';
+      }
+      if (state.pending.some(function (p) {
+        return p.kind === 'occurrence' && appliesTo_(p, student) && activeDraft_(p);
+      })) return 'Há uma ocorrência vigente no lote para este estudante. Revise as decisões pendentes antes de premiar.';
+      return '';
+    }
+
     function renderDecisionEditors_(student) {
       var locked = lifecycleStatus_() !== 'EM APURAÇÃO';
+      var block = prizeBlock_(student);
+      var today = UiUtil.escapeAttr(state.workspace.registrationDate);
       var prizes = state.workspace.prizes || [];
       var awardedIds = (student.awards || []).map(function (a) { return a.prizeId; }).concat(state.pending.filter(function (p) { return p.kind === 'awardee' && p.ra === student.ra; }).map(function (p) { return p.prizeId; }));
       document.getElementById('apPrizeEditor').innerHTML = '<section class="ap-decision-card"><h4>Atribuir um ou mais prêmios</h4><div class="ap-prize-list">' +
-        (prizes.length ? prizes.map(function (p) { return '<label class="ap-prize-choice"><input type="checkbox" data-ap-prize value="' + UiUtil.escapeAttr(p.id) + '" ' + (awardedIds.indexOf(p.id)>=0 ? 'disabled' : '') + '> <span>' + UiUtil.escapeHtml(p.description) + '</span></label>'; }).join('') : '<div class="ap-help">Nenhum prêmio ativo cadastrado.</div>') +
+        (prizes.length ? prizes.map(function (p) { return '<label class="ap-prize-choice"><input type="checkbox" data-ap-prize value="' + UiUtil.escapeAttr(p.id) + '" ' + (locked || block || awardedIds.indexOf(p.id)>=0 ? 'disabled' : '') + '> <span>' + UiUtil.escapeHtml(p.description) + '</span></label>'; }).join('') : '<div class="ap-help">Nenhum prêmio ativo cadastrado.</div>') +
         '</div><div class="ap-help mt-1">Os tipos de prêmio são definidos no menu Prêmios. A ferramenta não interpreta trimestre, curso ou periodicidade do prêmio.</div>' +
-        '<div class="ap-form-field mt-2"><label>Justificativa da premiação *</label><textarea id="apPrizeReason" class="ap-control" ' + (locked?'disabled':'') + ' placeholder="Registre por que a premiação está sendo concedida."></textarea></div><div id="apPrizeWarning"></div>' +
-        '<div class="ap-decision-actions"><button id="apStagePrize" type="button" class="ap-decision-btn" ' + (locked ? 'disabled' : '') + '>Adicionar ao lote</button></div></section>';
-      document.getElementById('apOccurrenceEditor').innerHTML = '<section class="ap-decision-card"><h4>Registrar ocorrência</h4><div class="ap-form-grid"><div class="ap-form-field"><label>Data de início *</label><input id="apOccStart" type="date" class="ap-control" ' + (locked?'disabled':'') + '></div><div class="ap-form-field"><label>Data de fim</label><input id="apOccEnd" type="date" class="ap-control" ' + (locked?'disabled':'') + '></div></div><div class="ap-help">A data de início é obrigatória. A data de fim é recomendável, mas a vigência é definida pelo usuário.</div><div class="ap-form-field mt-2"><label>Justificativa *</label><textarea id="apOccReason" class="ap-control" ' + (locked?'disabled':'') + '></textarea></div><div id="apOccWarning"></div><div class="ap-decision-actions"><button id="apStageOccurrence" type="button" class="ap-decision-btn is-danger" ' + (locked?'disabled':'') + '>Adicionar ao lote</button></div></section>';
+        '<div class="ap-form-field mt-2"><label>Justificativa da premiação *</label><textarea id="apPrizeReason" class="ap-control" ' + (locked || block ?'disabled':'') + ' placeholder="Registre por que a premiação está sendo concedida."></textarea></div><div id="apPrizeWarning">' +
+        (block ? '<div class="ap-warning">' + UiUtil.escapeHtml(block) + '</div>' : '') + '</div>' +
+        '<div class="ap-decision-actions"><button id="apStagePrize" type="button" class="ap-decision-btn" data-blocked="' + Boolean(block) + '" ' + (locked || block ? 'disabled' : '') + '>Adicionar ao lote</button></div></section>';
+      var disabled = locked ? ' disabled' : '';
+      document.getElementById('apOccurrenceEditor').innerHTML = '<section class="ap-decision-card"><h4>Registrar ocorrência</h4>' +
+        '<div class="ap-form-field"><label for="apOccScope">Abrangência *</label><select id="apOccScope" class="ap-control" required' + disabled + '>' +
+        '<option value="">Selecione a abrangência</option><option value="RA">Somente este RA</option>' +
+        '<option value="CPF">Todos os RAs do CPF</option></select></div>' +
+        '<div class="ap-form-grid"><div class="ap-form-field"><label for="apOccStart">Início no dia do cadastro</label>' +
+        '<input id="apOccStart" type="date" class="ap-control" value="' + today + '" readonly></div>' +
+        '<div class="ap-form-field"><label for="apOccEnd">Data de fim *</label><input id="apOccEnd" type="date" min="' + today + '" class="ap-control" required' + disabled + '></div></div>' +
+        '<div class="ap-help">A ocorrência impede a premiação quando a data de referência está entre o início e o fim, inclusive.</div>' +
+        '<div class="ap-form-field mt-2"><label for="apOccReason">Justificativa *</label><textarea id="apOccReason" class="ap-control" required' + disabled + '></textarea></div>' +
+        '<div id="apOccWarning" role="alert"></div><div class="ap-decision-actions"><button id="apStageOccurrence" type="button" class="ap-decision-btn is-danger"' +
+        disabled + '>Adicionar ao lote</button></div></section>';
+      document.getElementById('apOccurrenceEditor').oninput = function () {
+        document.getElementById('apOccWarning').textContent = '';
+      };
       var prizeButton = document.getElementById('apStagePrize'); if (prizeButton) prizeButton.addEventListener('click', function () { stagePrizes_(student); });
       var occButton = document.getElementById('apStageOccurrence'); if (occButton) occButton.addEventListener('click', function () { stageOccurrence_(student); });
-      var end = document.getElementById('apOccEnd'); if (end) end.addEventListener('change', function () { state.occurrenceWithoutEndConfirmed = false; document.getElementById('apOccWarning').innerHTML = ''; });
-    }
-
-    function currentVisualPosition_(ra) {
-      var list = filteredStudents_();
-      var index = list.findIndex(function (s) { return s.ra === ra; });
-      return index >= 0 ? index + 1 : null;
     }
 
     function numericOrNull_(value) {
@@ -647,6 +748,7 @@
 
     function stagePrizes_(student) {
       if (state.loading || lifecycleStatus_() !== 'EM APURAÇÃO') return;
+      if (prizeBlock_(student)) return;
       var checked = Array.prototype.slice.call(document.querySelectorAll('[data-ap-prize]:checked'));
       var warning = document.getElementById('apPrizeWarning');
       var reason = String(document.getElementById('apPrizeReason').value || '').trim();
@@ -665,7 +767,7 @@
           prizeId: prize.id, prize: prize.description, course: student.course, coursePeriod: student.coursePeriod,
           classGroup: student.classGroup, language: student.language, average: awardAverage_(student, metric.key),
           frequency: numericOrNull_(student.frequency), classificationIndicator: metric.label, classificationValue: metric.value,
-          position: currentVisualPosition_(student.ra), justification: reason
+          position: state.positions[student.ra], justification: reason
         });
         added++;
       });
@@ -675,21 +777,29 @@
 
     function stageOccurrence_(student) {
       if (state.loading || lifecycleStatus_() !== 'EM APURAÇÃO') return;
-      var start = document.getElementById('apOccStart').value;
+      var scope = document.getElementById('apOccScope').value;
+      var start = state.workspace.registrationDate;
       var end = document.getElementById('apOccEnd').value;
       var reason = String(document.getElementById('apOccReason').value || '').trim();
-      var warning = document.getElementById('apOccWarning'); warning.innerHTML = '';
-      if (!start || !reason) { warning.innerHTML = '<div class="ap-warning">Informe a data de início e a justificativa.</div>'; return; }
-      if (end && end < start) { warning.innerHTML = '<div class="ap-warning">A data de fim não pode ser anterior à data de início.</div>'; return; }
-      if (!end && !state.occurrenceWithoutEndConfirmed) {
-        state.occurrenceWithoutEndConfirmed = true;
-        warning.innerHTML = '<div class="ap-warning">A data de fim é recomendável. Clique novamente em “Adicionar ao lote” para registrar sem data de fim.</div>';
-        return;
-      }
+      var warning = document.getElementById('apOccWarning');
+      function warn(message) { warning.innerHTML = '<div class="ap-warning">' + UiUtil.escapeHtml(message) + '</div>'; }
+      if (!scope) return warn('Selecione a abrangência da ocorrência.');
+      if (!end) return warn('Informe a data de fim da ocorrência.');
+      if (end < start) return warn('A data de fim não pode ser anterior ao dia do cadastro.');
+      if (!reason) return warn('Informe a justificativa da ocorrência.');
       var duplicate = state.pending.some(function (p) { return p.kind === 'occurrence' && p.ra === student.ra; });
-      if (duplicate) { warning.innerHTML = '<div class="ap-warning">Já existe uma ocorrência pendente para este estudante.</div>'; return; }
-      state.pending.push({ id:'draft-' + Date.now(), kind:'occurrence', ra:student.ra, name:student.name, effectiveFrom:start, effectiveTo:end, justification:reason });
-      state.occurrenceWithoutEndConfirmed = false;
+      if (duplicate) return warn('Já existe uma ocorrência pendente para este estudante.');
+      var draft = { id:'draft-' + Date.now(), kind:'occurrence', ra:student.ra, name:student.name,
+        scope:scope, effectiveFrom:start, effectiveTo:end, justification:reason };
+      if (activeDraft_(draft)) {
+        var conflict = state.workspace.students.some(function (s) {
+          return appliesTo_(draft, s) && ((s.awards || []).length || state.pending.some(function (p) {
+            return p.kind === 'awardee' && p.ra === s.ra;
+          }));
+        });
+        if (conflict) return warn('A abrangência selecionada inclui um RA com prêmio registrado nesta rodada ou pendente no lote. Revise a premiação antes de continuar.');
+      }
+      state.pending.push(draft);
       showMessage_('success','Ocorrência adicionada ao lote. A vigência será considerada na data de referência da apuração.');
       renderPending_(); renderTable_(); renderStudentExisting_(student); renderDecisionEditors_(student);
     }
@@ -704,7 +814,7 @@
       if (!count) document.getElementById('apPendingPanel').hidden = true;
       var list = document.getElementById('apPendingList');
       list.innerHTML = count ? state.pending.map(function (p) {
-        var detail = p.kind === 'awardee' ? 'Prêmio: ' + p.prize + ' · ' + p.classificationIndicator + ': ' + (p.classificationValue === null ? '—' : p.classificationValue) + ' · ' + p.justification : 'Ocorrência: ' + p.effectiveFrom + (p.effectiveTo ? ' a ' + p.effectiveTo : ' · sem data de fim');
+        var detail = p.kind === 'awardee' ? 'Prêmio: ' + p.prize + ' · ' + p.classificationIndicator + ': ' + (p.classificationValue === null ? '—' : p.classificationValue) + ' · ' + p.justification : 'Ocorrência · ' + scopeLabel_(p.scope) + ' · ' + dateLabel_(p.effectiveFrom) + ' a ' + dateLabel_(p.effectiveTo);
         return '<div class="ap-pending-item"><div><strong>' + UiUtil.escapeHtml(p.name) + '</strong><small>' + UiUtil.escapeHtml(detail) + '</small></div><button type="button" class="ap-icon-btn" data-ap-remove-draft="' + UiUtil.escapeAttr(p.id) + '"><i class="bi bi-x-lg"></i></button></div>';
       }).join('') : '<div class="ap-empty">Nenhuma decisão pendente.</div>';
       list.querySelectorAll('[data-ap-remove-draft]').forEach(function (button) { button.addEventListener('click', function () { removeDraft_(button.dataset.apRemoveDraft); }); });
@@ -726,7 +836,7 @@
           position:p.position,justification:p.justification
         }; }),
         occurrences: state.pending.filter(function (p) { return p.kind === 'occurrence'; }).map(function (p) { return {
-          ra:p.ra,name:p.name,effectiveFrom:p.effectiveFrom,effectiveTo:p.effectiveTo,justification:p.justification
+          ra:p.ra,name:p.name,scope:p.scope,effectiveTo:p.effectiveTo,justification:p.justification
         }; })
       });
     }
@@ -743,11 +853,13 @@
         state.pending = state.pending.filter(function (p) { return submittedIds.indexOf(p.id) < 0; });
         state.workspace = response.workspace;
         if (prizeRevision !== state.prizeRevision) state.workspace.prizes = regularPrizes_();
-        renderWorkspace_();
+        renderWorkspace_(true);
         refreshStudentEditor_();
+        if (state.selectedRa) loadStudentDetails_(state.selectedRa);
         showMessage_('success', submittedIds.length + ' decisão(ões) salva(s) em lote.');
         return true;
       } catch (error) {
+        renderTable_();
         showMessage_('error', UiUtil.actionableErrorMessage(error));
         return false;
       } finally { state.loading = false; setBusy_(false); runQueuedRefresh_(); }
@@ -879,7 +991,7 @@
       var student = studentByRa_(state.selectedRa);
       if (!student) { closeStudent_(); return; }
       var values = {};
-      ['apPrizeReason','apOccStart','apOccEnd','apOccReason'].forEach(function (id) {
+      ['apPrizeReason','apOccScope','apOccEnd','apOccReason'].forEach(function (id) {
         var el = document.getElementById(id); if (el) values[id] = el.value;
       });
       var checked = Array.prototype.map.call(document.querySelectorAll('[data-ap-prize]:checked'), function (el) { return el.value; });
@@ -946,6 +1058,7 @@
             if (el.tagName !== 'SELECT' || Array.prototype.some.call(el.options, function (option) { return option.value === view[id]; })) el.value = view[id];
           });
           state.sort = sort; renderTable_(); refreshStudentEditor_();
+          if (state.selectedRa) loadStudentDetails_(state.selectedRa);
         } else { state.selectedRa = ''; closeStudent_(); }
         return true;
       } catch(error) {

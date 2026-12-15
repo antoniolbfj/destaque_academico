@@ -52,7 +52,7 @@
       host.innerHTML = '<div class="record-admin-list">' + rows.map(function (r) {
         var detail = state.type === 'awardees'
           ? 'Prêmio: ' + UiUtil.escapeHtml(r.prize || '')
-          : 'Vigência: ' + UiUtil.escapeHtml(r.effectiveFrom || '') + (r.effectiveTo ? ' a ' + UiUtil.escapeHtml(r.effectiveTo) : ' — sem data de fim');
+          : (r.scope === 'RA' ? 'Somente este RA' : 'Todos os RAs do CPF') + ' · Vigência: ' + UiUtil.escapeHtml(r.effectiveFrom || '') + (r.effectiveTo ? ' a ' + UiUtil.escapeHtml(r.effectiveTo) : ' — sem data de fim');
         var extra = state.type === 'occurrences'
           ? '<small>' + UiUtil.escapeHtml(r.justification || '') + '</small>'
           : '<small>' +

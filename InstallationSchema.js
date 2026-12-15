@@ -25,7 +25,7 @@ var InstallationSchema = (function () {
       h.ID, h.REGIME, h.YEAR, h.SEMESTER, h.RA, h.NAME, h.EFFECTIVE_FROM, h.EFFECTIVE_TO,
       h.JUSTIFICATION, h.STATUS, h.REGISTERED_AT, h.REGISTERED_BY_EMAIL, h.REGISTERED_BY_NAME,
       h.PUBLISHED_AT, h.PUBLISHED_BY_EMAIL, h.PUBLISHED_BY_NAME, h.APPROVED_AT,
-      h.APPROVED_BY_EMAIL, h.APPROVED_BY_NAME, h.PACKAGE_ID
+      h.APPROVED_BY_EMAIL, h.APPROVED_BY_NAME, h.PACKAGE_ID, h.SCOPE
     ];
   }
 
@@ -153,6 +153,23 @@ var InstallationSchema = (function () {
     }
   }
 
+  // Em bases existentes, acrescentar só o cabeçalho. O modelo trata células vazias como CPF.
+  function ensureOccurrenceScope(sheet, expected) {
+    var width = expected.length;
+    ensureCapacity_(sheet, 2, width);
+    var headers = sheet.getRange(1, 1, 1, width).getValues()[0];
+    if (exactHeaders_(headers, expected)) return { sheet: sheet.getName(), changed: false };
+    var previous = expected.slice(0, -1);
+    if (!exactHeaders_(headers, previous)) {
+      throw new Error('Confira os cabeçalhos de OCORRÊNCIAS antes de acrescentar a abrangência.');
+    }
+    if (sheet.getLastColumn() >= width) {
+      throw new Error('A coluna destinada a ABRANGÊNCIA já contém dados em OCORRÊNCIAS.');
+    }
+    sheet.getRange(1, width).setValue(CONFIG.OCCURRENCE_HEADERS.SCOPE);
+    return { sheet: sheet.getName(), changed: true };
+  }
+
   function ensureSheet_(ss, definition) {
     var sheet = ss.getSheetByName(definition.name);
     var created = false;
@@ -170,7 +187,10 @@ var InstallationSchema = (function () {
     var migrated = false;
     var preservedRows = 0;
 
-    if (!exactHeaders_(currentHeaders, expected)) {
+    if (!created && definition.name === CONFIG.OCCURRENCES_SHEET_NAME && sheet.getLastRow() > 0) {
+      migrated = ensureOccurrenceScope(sheet, expected).changed;
+      preservedRows = Math.max(0, lastRow - 1);
+    } else if (!exactHeaders_(currentHeaders, expected)) {
       var oldMap = headerMap_(currentHeaders);
       var oldRows = lastRow > 1 ? sheet.getRange(2, 1, lastRow - 1, lastColumn).getValues() : [];
       var migratedRows = [];
@@ -244,5 +264,12 @@ var InstallationSchema = (function () {
     return definitions().map(function (definition) { return definition.name; });
   }
 
-  return Object.freeze({ definitions: definitions, ensureAll: ensureAll, validateAll: validateAll, managedNames: managedNames });
+  return Object.freeze({
+    occurrenceHeaders: occurrenceHeaders_,
+    ensureOccurrenceScope: ensureOccurrenceScope,
+    definitions: definitions,
+    ensureAll: ensureAll,
+    validateAll: validateAll,
+    managedNames: managedNames
+  });
 })();

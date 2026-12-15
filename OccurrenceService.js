@@ -37,7 +37,8 @@ var OccurrenceService = (function () {
         semester: payload.semester,
         ra: payload.ra,
         name: payload.name,
-        effectiveFrom: payload.effectiveFrom,
+        scope: existing ? existing.scope : payload.scope,
+        effectiveFrom: existing && existing.effectiveFrom,
         effectiveTo: payload.effectiveTo,
         justification: payload.justification,
         status: existing ? existing.status : CONFIG.RECORD_STATUS.UNDER_REVIEW,
@@ -50,7 +51,7 @@ var OccurrenceService = (function () {
         approvedAt: existing ? existing.approvedAt : '',
         approvedByEmail: existing ? existing.approvedByEmail : '',
         approvedByName: existing ? existing.approvedByName : ''
-      }, { requireId: true });
+      }, { requireId: true, isNew: !existing });
 
       OccurrenceDAO.save(record);
       return getAdminContext(actor, payload.filters || {});

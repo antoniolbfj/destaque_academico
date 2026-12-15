@@ -1,12 +1,7 @@
 /** DAO de ocorrências/desclassificações. */
 var OccurrenceDAO = (function () {
   function headers_() {
-    var h = CONFIG.OCCURRENCE_HEADERS;
-    return [
-      h.ID, h.REGIME, h.YEAR, h.SEMESTER, h.RA, h.NAME, h.EFFECTIVE_FROM, h.EFFECTIVE_TO, h.JUSTIFICATION, h.STATUS,
-      h.REGISTERED_AT, h.REGISTERED_BY_EMAIL, h.REGISTERED_BY_NAME, h.PUBLISHED_AT, h.PUBLISHED_BY_EMAIL,
-      h.PUBLISHED_BY_NAME, h.APPROVED_AT, h.APPROVED_BY_EMAIL, h.APPROVED_BY_NAME, h.PACKAGE_ID
-    ];
+    return InstallationSchema.occurrenceHeaders();
   }
 
   function toRow_(record) {
@@ -14,7 +9,7 @@ var OccurrenceDAO = (function () {
     return [
       r.id, r.regime, r.year, r.semester === null ? '' : r.semester, r.ra, r.name, r.effectiveFrom, r.effectiveTo, r.justification,
       r.status, r.registeredAt, r.registeredByEmail, r.registeredByName, r.publishedAt, r.publishedByEmail,
-      r.publishedByName, r.approvedAt, r.approvedByEmail, r.approvedByName, r.packageId
+      r.publishedByName, r.approvedAt, r.approvedByEmail, r.approvedByName, r.packageId, r.scope
     ];
   }
 
@@ -41,7 +36,7 @@ var OccurrenceDAO = (function () {
         publishedAt: row[map[h.PUBLISHED_AT]], publishedByEmail: row[map[h.PUBLISHED_BY_EMAIL]],
         publishedByName: row[map[h.PUBLISHED_BY_NAME]], approvedAt: row[map[h.APPROVED_AT]],
         approvedByEmail: row[map[h.APPROVED_BY_EMAIL]], approvedByName: row[map[h.APPROVED_BY_NAME]],
-        packageId: row[map[h.PACKAGE_ID]]
+        packageId: row[map[h.PACKAGE_ID]], scope: row[map[h.SCOPE]]
       }));
     });
 

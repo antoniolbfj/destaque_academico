@@ -23,6 +23,7 @@ var AwardeeModel = (function () {
     var context = normalizeContext_(source, origin);
     return {
       id: TextUtil.text(source.id),
+      roundId: source.roundId || null,
       prizeId: TextUtil.text(source.prizeId),
       prize: TextUtil.text(source.prize),
       regime: context.regime,

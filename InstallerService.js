@@ -633,6 +633,16 @@ var InstallerService = (function () {
     };
   }
 
+  function validateAndRecordSchema_(ss) {
+    var check = finalValidation_(ss);
+    if (!check.ok) throw new Error(check.issues.join(' '));
+    var version = ss.getRangeByName(cfg_().SCHEMA_VERSION_RANGE);
+    if (version && TextUtil.text(version.getValue()) !== cfg_().SCHEMA_VERSION) {
+      version.setValue(cfg_().SCHEMA_VERSION);
+    }
+    return check;
+  }
+
   function executeStep_(ss, run, stepIndex) {
     switch (stepIndex) {
       case 0:
@@ -679,8 +689,7 @@ var InstallerService = (function () {
         var readyForFinalize = ensureDatabaseStructureForRuntime_(ss);
         // Reaplica migrações defensivas sob o lock já adquirido, sem lock aninhado.
         SchemaMigrationService.ensureCurrentUnlocked();
-        var finalCheck = finalValidation_(ss);
-        if (!finalCheck.ok) throw new Error(finalCheck.issues.join(' '));
+        var finalCheck = validateAndRecordSchema_(ss);
         completeInstallation_(ss);
         return { detail: 'Instalação concluída e verificada. O sistema está pronto para implantação.', metrics: [finalCheck.metrics.sheets + ' abas', finalCheck.metrics.parameters + ' parâmetros', finalCheck.metrics.reportModels + ' modelos de relatório', finalCheck.metrics.publicFields + ' campos públicos configurados'], final: true, validation: finalCheck };
       default:
@@ -709,8 +718,7 @@ var InstallerService = (function () {
       var plan = installationPlan_();
       var stepIndex = Number(run.nextStep || 0);
       if (stepIndex >= plan.length) {
-        var completed = finalValidation_(ss);
-        if (!completed.ok) throw new Error(completed.issues.join(' '));
+        var completed = validateAndRecordSchema_(ss);
         completeInstallation_(ss);
         return { ok: true, done: true, state: getState(), validation: completed };
       }
@@ -762,8 +770,7 @@ var InstallerService = (function () {
       var schema = prepared.schema;
       SchemaMigrationService.ensureCurrentUnlocked();
       PublicAwardeeService.ensureDefaultConfiguration();
-      var check = finalValidation_(ss);
-      if (!check.ok) throw new Error(check.issues.join(' '));
+      var check = validateAndRecordSchema_(ss);
       hideManagedSheets_(ss);
       updateInstallerSheetStatus_(ss);
       return { ok: true, validation: check, schema: schema, state: getState(), detail: 'Verificação idempotente concluída sem duplicações.' };

@@ -1,0 +1,187 @@
+<script>
+  var MatrixPanelModel = (function () {
+    var state = { panel:null, context:null, view:'list', selectedCourse:'', draft:null, query:'', busy:false, requestId:0 };
+    function selected() { return state.context && (state.context.courses || []).find(function (c) { return c.course === state.selectedCourse; }) || null; }
+    function resetList() { state.view='list'; state.selectedCourse=''; state.draft=null; }
+    function minimumPeriodCount() { var course=selected(); return Math.max.apply(null,[1].concat((course && course.usedPeriods || []).map(function (item) { return Number(item.period); }))); }
+    return Object.freeze({ state:state, selected:selected, resetList:resetList, minimumPeriodCount:minimumPeriodCount });
+  })();
+
+  var MatrixPanelView = (function () {
+    function active() { return document.getElementById('sidePanelTitle').textContent === 'Matrizes'; }
+    function render() {
+      if (!active()) return;
+      if (MatrixPanelModel.state.view === 'detail') renderDetail_(); else renderList_();
+      updateActions();
+    }
+    function renderList_() {
+      var s=MatrixPanelModel.state, host=document.getElementById('sidePanelContent');
+      host.innerHTML='<section class="matrix-admin-section"><label for="matrixSearch" class="form-label normal-label">Buscar curso</label>'+ 
+        '<div class="matrix-search mb-3"><i class="bi bi-search"></i><input id="matrixSearch" class="form-control" type="search" placeholder="Nome do curso ou ano da matriz" value="'+UiUtil.escapeAttr(s.query)+'"></div>'+
+        '<div class="matrix-list-summary"><span id="matrixListCount"></span><span>Selecione para consultar</span></div><div id="matrixCourseList" class="admin-record-list"></div>'+
+        '<div class="admin-info-note mt-3"><i class="bi bi-info-circle"></i><span>O cadastro reúne o nome completo do curso e a quantidade de disciplinas de cada período.</span></div></section>';
+      document.getElementById('matrixSearch').addEventListener('input',function (e) { s.query=e.target.value; renderRows_(); });
+      renderRows_();
+    }
+    function searchKey_(value) { return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase(); }
+    function renderRows_() {
+      var s=MatrixPanelModel.state, all=s.context && s.context.courses || [];
+      var rows=all.filter(function (c) { return searchKey_(c.course).indexOf(searchKey_(s.query).trim()) >= 0; });
+      document.getElementById('matrixListCount').textContent=rows.length+' de '+all.length+' cursos · '+Number(s.context && s.context.periodRows || 0)+' períodos';
+      var host=document.getElementById('matrixCourseList');
+      host.innerHTML='<div class="admin-record-row admin-record-head matrix-course-cols"><span>Curso</span><span>Períodos</span><span></span></div>'+
+        (rows.map(function (c) { return '<button type="button" class="admin-record-row admin-record-item matrix-course-cols" data-matrix-course="'+UiUtil.escapeAttr(c.course)+'">'+
+          '<span><strong>'+UiUtil.escapeHtml(c.course)+'</strong><small>'+(c.readOnly?'Verifique os períodos na planilha':c.status === 'INATIVO'?'Inativo · preservado para dados já importados':'Ativo · quantidade de disciplinas por período')+'</small></span>'+
+          '<span>'+Number(c.periodCount)+' períodos</span><span><i class="bi bi-chevron-right"></i></span></button>'; }).join('') ||
+          '<div class="parameter-empty p-3">Nenhum curso encontrado. Tente outro nome ou cadastre um novo curso.</div>');
+      host.querySelectorAll('[data-matrix-course]').forEach(function (b) { b.addEventListener('click',function () { MatrixPanelController.select(b.dataset.matrixCourse); }); });
+    }
+    function renderDetail_() {
+      var s=MatrixPanelModel.state, d=s.draft, c=MatrixPanelModel.selected(), isNew=!s.selectedCourse;
+      var host=document.getElementById('sidePanelContent');
+      host.innerHTML='<section class="matrix-admin-section"><button id="matrixBack" class="btn btn-link btn-sm p-0 mb-3" type="button"><i class="bi bi-arrow-left me-1"></i>Voltar aos cursos</button>'+
+        '<div class="admin-detail-line mb-3"><div><small>'+(isNew?'NOVO CADASTRO':'MATRIZ DO CURSO')+'</small><strong>'+(isNew?'Novo curso':'Editar matriz')+'</strong></div><span id="matrixCompletion"></span></div>'+
+        '<div class="mb-3"><span class="matrix-status-badge '+(c && c.status === 'INATIVO'?'matrix-inactive':'')+'">'+(c?c.status:'ATIVO')+'</span></div>'+ 
+        (c && c.readOnly?'<div class="admin-lock-note mb-3"><i class="bi bi-exclamation-triangle"></i><span>'+UiUtil.escapeHtml((c.issues || []).join(' '))+' Confira estes registros na planilha antes de editar a matriz.</span></div>':'')+
+        '<div class="mb-3"><label for="matrixCourseName" class="form-label normal-label">Nome do curso</label><input id="matrixCourseName" class="form-control" value="'+UiUtil.escapeAttr(d.course)+'" placeholder="Ex.: ENGENHARIA AGRONÔMICA 2021/01" '+(c && c.readOnly?'readonly':'')+'>'+ 
+        '<div class="form-text">Informe o nome completo como aparece nos dados importados, incluindo a identificação da matriz quando houver.</div></div>'+
+        '<div class="mb-3"><label for="matrixPeriodCount" class="form-label normal-label">Número de períodos</label><input id="matrixPeriodCount" class="form-control matrix-count-input" type="number" min="'+MatrixPanelModel.minimumPeriodCount()+'" step="1" value="'+UiUtil.escapeAttr(d.periodCount)+'" placeholder="Ex.: 10" '+(c && c.readOnly?'disabled':'')+'>'+ 
+        '<div class="form-text">As linhas serão geradas de 1 até o número informado. Preencha o número de disciplinas em cada período.</div></div><div id="matrixPeriods"></div>'+
+        (c && (c.usedPeriods || []).length?'<div class="admin-info-note mt-3"><i class="bi bi-info-circle"></i><span>A Mesa está usando os períodos '+c.usedPeriods.map(function (item) { return item.period; }).join(', ')+'. Esses períodos devem permanecer na matriz. O número de disciplinas pode ser atualizado.</span></div>':'')+
+        (c && c.usage && c.usage.total?'<div class="admin-info-note mt-3"><i class="bi bi-link-45deg"></i><span>Este curso possui vínculos em '+UiUtil.escapeHtml(c.usage.sources.map(function (u) { return u.source; }).join(', '))+'. A mudança de nome será aplicada também a esses registros.</span></div>':'')+'</section>';
+      document.getElementById('matrixBack').addEventListener('click',MatrixPanelController.backToList);
+      document.getElementById('matrixCourseName').addEventListener('input',function (e) { d.course=e.target.value; });
+      document.getElementById('matrixPeriodCount').addEventListener('input',function (e) { MatrixPanelController.changePeriodCount(e.target.value); });
+      renderPeriods();
+    }
+    function renderPeriods() {
+      var s=MatrixPanelModel.state, d=s.draft, c=MatrixPanelModel.selected(), host=document.getElementById('matrixPeriods');
+      var count=Number(d.periodCount);
+      if (!Number.isSafeInteger(count) || count < 1) { host.innerHTML='<div class="parameter-empty py-3">Informe o número de períodos para gerar os campos.</div>'; updateCompletion_(); return; }
+      host.innerHTML='<div class="matrix-period-heading"><strong>Disciplinas por período</strong><small>'+count+' períodos gerados</small></div>'+
+        '<table class="matrix-period-table"><thead><tr><th scope="col">Período</th><th scope="col">Número de disciplinas</th></tr></thead><tbody>'+
+        d.periods.map(function (p,i) { return '<tr><td>'+p.period+'º período</td><td><input class="form-control" type="number" min="0" step="1" data-matrix-period="'+i+'" aria-label="Número de disciplinas do '+p.period+'º período" value="'+UiUtil.escapeAttr(p.disciplines)+'" placeholder="Informe a quantidade" '+(s.busy || c && c.readOnly?'disabled':'')+'></td></tr>'; }).join('')+'</tbody></table>';
+      host.querySelectorAll('[data-matrix-period]').forEach(function (input) { input.addEventListener('input',function (e) { d.periods[Number(e.target.dataset.matrixPeriod)].disciplines=e.target.value; updateCompletion_(); }); });
+      updateCompletion_();
+    }
+    function updateCompletion_() {
+      var d=MatrixPanelModel.state.draft, node=document.getElementById('matrixCompletion');
+      if (node) node.textContent=d.periodCount && d.periods.length?d.periods.filter(function (p) { return String(p.disciplines).trim() !== ''; }).length+' de '+d.periods.length+' preenchidos':'';
+    }
+    function updateActions() {
+      var s=MatrixPanelModel.state, c=MatrixPanelModel.selected();
+      document.getElementById('btnMatrixNew').disabled=s.busy || !s.context;
+      document.getElementById('btnMatrixSave').disabled=s.busy || s.view !== 'detail' || Boolean(c && c.readOnly);
+      var statusButton=document.getElementById('btnMatrixStatus');
+      statusButton.disabled=s.busy || s.view !== 'detail' || !c;
+      statusButton.textContent=c && c.status === 'INATIVO'?'Ativar':'Inativar';
+    }
+    function setBusy(busy) {
+      MatrixPanelModel.state.busy=Boolean(busy); updateActions();
+      if (!active()) return;
+      var host=document.getElementById('sidePanelContent'); host.setAttribute('aria-busy',busy?'true':'false');
+      host.querySelectorAll('input,button').forEach(function (el) { el.disabled=Boolean(busy) || Boolean(el.id==='matrixPeriodCount' && MatrixPanelModel.selected() && MatrixPanelModel.selected().readOnly) || Boolean(el.hasAttribute('data-matrix-period') && MatrixPanelModel.selected() && MatrixPanelModel.selected().readOnly); });
+    }
+    return Object.freeze({ render:render, renderPeriods:renderPeriods, setBusy:setBusy, updateActions:updateActions, active:active });
+  })();
+
+  var MatrixPanelController = (function () {
+    function init() {
+      MatrixPanelModel.state.panel=bootstrap.Offcanvas.getOrCreateInstance(document.getElementById('sidePanel'),{backdrop:true,keyboard:true,scroll:false});
+      document.getElementById('menuMatrices').addEventListener('click',open);
+      document.getElementById('btnMatrixNew').addEventListener('click',createNew);
+      document.getElementById('btnMatrixSave').addEventListener('click',save);
+      document.getElementById('btnMatrixStatus').addEventListener('click',requestStatus);
+      document.getElementById('matrixConfirmCancel').addEventListener('click',cancelConfirmation_);
+      document.getElementById('matrixConfirmAccept').addEventListener('click',acceptConfirmation_);
+      document.getElementById('matrixConfirmation').addEventListener('hidden.bs.modal',function () { if (confirmation_) cancelConfirmation_(); if (MatrixPanelView.active() && !MatrixPanelModel.state.busy) { var button=document.getElementById('matrixPeriodCount') || document.getElementById('btnMatrixNew'); button.focus(); } });
+      document.getElementById('matrixConfirmation').addEventListener('shown.bs.modal',function () { document.getElementById('matrixConfirmCancel').focus(); });
+      document.getElementById('sidePanel').addEventListener('hide.bs.offcanvas',function (event) { if (MatrixPanelView.active() && MatrixPanelModel.state.busy) event.preventDefault(); });
+    }
+    var confirmation_=null;
+    function confirm_(title, message, acceptLabel, accept, cancel) {
+      document.getElementById('matrixConfirmTitle').textContent=title; document.getElementById('matrixConfirmText').textContent=message;
+      document.getElementById('matrixConfirmAccept').textContent=acceptLabel;
+      confirmation_={accept:accept,cancel:cancel}; bootstrap.Modal.getOrCreateInstance(document.getElementById('matrixConfirmation')).show();
+    }
+    function cancelConfirmation_() { var c=confirmation_; confirmation_=null; bootstrap.Modal.getOrCreateInstance(document.getElementById('matrixConfirmation')).hide(); if(c && c.cancel)c.cancel(); }
+    function acceptConfirmation_() { var c=confirmation_; confirmation_=null; bootstrap.Modal.getOrCreateInstance(document.getElementById('matrixConfirmation')).hide(); if(c && c.accept)c.accept(); }
+    async function open() {
+      if (!AppModel.state.permissions || !AppModel.state.permissions.canManageCruds || MatrixPanelModel.state.busy) return;
+      var s=MatrixPanelModel.state, requestId=++s.requestId;
+      cancelConfirmation_(); s.context=null; MatrixPanelModel.resetList();
+      document.getElementById('sidePanelTitle').textContent='Matrizes';
+      ['userPanelActions','prizePanelActions','parameterPanelActions','dataPanelActions','recordPanelActions'].forEach(function (id) { document.getElementById(id).hidden=true; });
+      document.getElementById('matrixPanelActions').hidden=false; s.panel.show();
+      document.getElementById('sidePanelContent').innerHTML='<div class="parameter-empty p-3">Carregando matrizes…</div>';
+      UiUtil.setSideStatus(12,'info','Carregando matrizes.'); MatrixPanelView.setBusy(true);
+      try {
+        var context=await ApiClient.authenticatedCall('getMatrixAdminContext');
+        if (requestId !== s.requestId) return;
+        s.context=context; MatrixPanelView.render();
+        if (MatrixPanelView.active()) UiUtil.setSideStatus(100,'success',context.courses.length+' cursos · '+context.periodRows+' períodos cadastrados.');
+      } catch(error) { if(MatrixPanelView.active())UiUtil.setSideStatus(0,'error',UiUtil.actionableErrorMessage(error,'Não foi possível carregar as matrizes.')); }
+      finally { MatrixPanelView.setBusy(false); }
+    }
+    function select(course) {
+      var s=MatrixPanelModel.state; if(s.busy)return;
+      s.selectedCourse=course; var c=MatrixPanelModel.selected(); if(!c)return;
+      s.view='detail'; var byPeriod={}; c.periods.forEach(function (p) { byPeriod[p.period]=p.disciplines; });
+      s.draft={course:c.course,periodCount:c.periodCount,periods:Array.from({length:c.periodCount},function (_,i) { return {period:i+1,disciplines:byPeriod[i+1] === undefined?'':byPeriod[i+1]}; })};
+      MatrixPanelView.render(); UiUtil.setSideStatus(0,'info','Consulte ou atualize a matriz. A mudança de nome será aplicada aos premiados e aos dados da Mesa.');
+    }
+    function createNew() { var s=MatrixPanelModel.state; if(s.busy || !s.context)return; s.selectedCourse=''; s.view='detail'; s.draft={course:'',periodCount:'',periods:[]}; MatrixPanelView.render(); UiUtil.setSideStatus(0,'info','Informe o nome do curso e o número de períodos.'); document.getElementById('matrixCourseName').focus(); }
+    function backToList() { if(MatrixPanelModel.state.busy)return; MatrixPanelModel.resetList(); MatrixPanelView.render(); UiUtil.setSideStatus(0,'info','Selecione um curso para consultar ou editar sua matriz.'); }
+    function resize_(count) {
+      var d=MatrixPanelModel.state.draft, previous=d.periods;
+      d.periodCount=count; d.periods=Array.from({length:count},function (_,i) { return {period:i+1,disciplines:previous[i]?previous[i].disciplines:''}; }); MatrixPanelView.renderPeriods();
+    }
+    function changePeriodCount(value) {
+      var s=MatrixPanelModel.state; if(s.busy)return;
+      var d=s.draft, count=Number(value), old=d.periods.length;
+      if (!String(value).trim() || !Number.isSafeInteger(count) || count<1) { d.periodCount=value; MatrixPanelView.renderPeriods(); return; }
+      if(count < MatrixPanelModel.minimumPeriodCount()) { d.periodCount=value; UiUtil.setSideStatus(0,'warning','A Mesa está usando períodos que seriam removidos. Informe ao menos '+MatrixPanelModel.minimumPeriodCount()+' períodos.'); return; }
+      if(count < old && d.periods.slice(count).some(function (p) { return String(p.disciplines).trim() !== ''; })) {
+        confirm_('Reduzir o número de períodos?','Os campos dos períodos '+(count+1)+' a '+old+' serão retirados desta matriz ao salvar, se continuarem sem uso na Mesa de Apuração.','Reduzir',function () { resize_(count); },function () { document.getElementById('matrixPeriodCount').value=d.periodCount=old; });
+      } else resize_(count);
+    }
+    function pendingDecisions_() {
+      if (window.ApurationWorkspaceController && ApurationWorkspaceController.hasPendingDecisions()) {
+        UiUtil.setSideStatus(0,'warning','Salve ou descarte o lote de decisões da Mesa antes de alterar a matriz.'); return true;
+      }
+      return false;
+    }
+    async function refreshMesa_() {
+      if (!window.ApurationWorkspaceController) return true;
+      return ApurationWorkspaceController.refreshAfterDataChange();
+    }
+    async function save() {
+      var s=MatrixPanelModel.state; if(s.busy || s.view!=='detail' || !s.draft || pendingDecisions_())return;
+      if(Number(s.draft.periodCount)<MatrixPanelModel.minimumPeriodCount()) { UiUtil.setSideStatus(0,'warning','A Mesa está usando períodos que seriam removidos. Informe ao menos '+MatrixPanelModel.minimumPeriodCount()+' períodos.'); return; }
+      if(!document.getElementById('matrixCourseName').value.trim() || !Number.isSafeInteger(Number(s.draft.periodCount)) || Number(s.draft.periodCount)<MatrixPanelModel.minimumPeriodCount() || s.draft.periods.length !== Number(s.draft.periodCount) || s.draft.periods.some(function (p) { return String(p.disciplines).trim()==='' || !Number.isSafeInteger(Number(p.disciplines)) || Number(p.disciplines)<0; })) { UiUtil.setSideStatus(0,'warning','Preencha o nome, o número de períodos e as disciplinas de todas as linhas.'); return; }
+      var c=MatrixPanelModel.selected(), payload={originalCourse:c?c.course:'',revision:c?c.revision:'',course:s.draft.course,periodCount:s.draft.periodCount,periods:s.draft.periods};
+      MatrixPanelView.setBusy(true); UiUtil.setSideStatus(40,'info','Salvando matriz.');
+      var committed=false;
+      try { await ApiClient.authenticatedCall('saveMatrix',payload); committed=true; MatrixPanelModel.resetList(); s.context=null; s.context=await ApiClient.authenticatedCall('getMatrixAdminContext'); s.query=''; MatrixPanelView.render(); var refreshed=await refreshMesa_(); if(MatrixPanelView.active())UiUtil.setSideStatus(100,refreshed?'success':'warning',refreshed?'Matriz salva. Indicadores da Mesa atualizados.':'Matriz salva. Atualize a Mesa para recalcular os indicadores.'); }
+      catch(error) { if(MatrixPanelView.active())UiUtil.setSideStatus(0,'error',committed?'Matriz salva, mas a lista não foi recarregada. Reabra Matrizes para consultar o resultado.':UiUtil.actionableErrorMessage(error,'Não foi possível salvar a matriz.')); }
+      finally { MatrixPanelView.setBusy(false); }
+    }
+    function requestStatus() {
+      var s=MatrixPanelModel.state, c=MatrixPanelModel.selected(); if(s.busy || !c || pendingDecisions_())return;
+      var status=c.status === 'INATIVO'?'ATIVO':'INATIVO', verb=status === 'ATIVO'?'Ativar':'Inativar';
+      confirm_(verb+' este curso?',c.course+'. '+(status === 'INATIVO'?'Novas importações semestrais serão bloqueadas. Os dados já importados continuarão disponíveis para apuração.':'O curso ficará disponível para novas importações semestrais.')+' Alterações não salvas no formulário não serão gravadas.',verb,function () { setStatus_(status); });
+    }
+    async function setStatus_(status) {
+      var s=MatrixPanelModel.state, c=MatrixPanelModel.selected(); if(s.busy || !c || pendingDecisions_())return;
+      MatrixPanelView.setBusy(true); UiUtil.setSideStatus(35,'info','Atualizando a situação do curso.');
+      var committed=false;
+      try {
+        await ApiClient.authenticatedCall('setMatrixStatus',{course:c.course,revision:c.revision,status:status}); committed=true;
+        MatrixPanelModel.resetList(); s.context=null; s.context=await ApiClient.authenticatedCall('getMatrixAdminContext'); MatrixPanelView.render();
+        if(MatrixPanelView.active())UiUtil.setSideStatus(100,'success',status === 'ATIVO'?'Curso ativado.':'Curso inativado. Dados existentes preservados.');
+      } catch(error) { if(MatrixPanelView.active())UiUtil.setSideStatus(0,'error',committed?'Situação salva, mas a lista não foi recarregada. Reabra Matrizes para consultar o resultado.':UiUtil.actionableErrorMessage(error,'Não foi possível alterar a situação do curso.')); }
+      finally { MatrixPanelView.setBusy(false); }
+    }
+    return Object.freeze({ init:init, open:open, select:select, createNew:createNew, backToList:backToList, changePeriodCount:changePeriodCount, save:save, requestStatus:requestStatus });
+  })();
+</script>

@@ -9,7 +9,7 @@ var OccurrenceDAO = (function () {
     return [
       r.id, r.regime, r.year, r.semester === null ? '' : r.semester, r.ra, r.name, r.effectiveFrom, r.effectiveTo, r.justification,
       r.status, r.registeredAt, r.registeredByEmail, r.registeredByName, r.publishedAt, r.publishedByEmail,
-      r.publishedByName, r.approvedAt, r.approvedByEmail, r.approvedByName, r.packageId, r.scope
+      r.publishedByName, r.approvedAt, r.approvedByEmail, r.approvedByName, r.packageId, r.roundId, r.scope
     ];
   }
 
@@ -29,7 +29,7 @@ var OccurrenceDAO = (function () {
       var id = TextUtil.text(row[map[h.ID]]);
       if (!id) return;
       result.push(OccurrenceModel.normalize({
-        id: id, regime: row[map[h.REGIME]], year: row[map[h.YEAR]], semester: row[map[h.SEMESTER]],
+        id: id, roundId: row[map[h.ROUND_ID]], regime: row[map[h.REGIME]], year: row[map[h.YEAR]], semester: row[map[h.SEMESTER]],
         ra: row[map[h.RA]], name: row[map[h.NAME]], effectiveFrom: row[map[h.EFFECTIVE_FROM]],
         effectiveTo: row[map[h.EFFECTIVE_TO]], justification: row[map[h.JUSTIFICATION]], status: row[map[h.STATUS]], registeredAt: row[map[h.REGISTERED_AT]],
         registeredByEmail: row[map[h.REGISTERED_BY_EMAIL]], registeredByName: row[map[h.REGISTERED_BY_NAME]],

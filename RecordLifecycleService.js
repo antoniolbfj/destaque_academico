@@ -1,13 +1,12 @@
 var RecordLifecycleService = (function () {
   function contextFromPayload_(payload) {
     var source = payload || {};
-    var context = PermanentRecordModel.normalizeContext({
+    return RoundModel.context({
       regime: source.regime || source.dataType,
       year: source.year,
-      semester: source.semester
+      semester: source.semester,
+      roundId: source.roundId
     });
-    context.roundId = source.roundId || 1;
-    return context;
   }
 
   function isApurationAward_(record) {
@@ -17,9 +16,9 @@ var RecordLifecycleService = (function () {
   function recordsForContext_(context) {
     return {
       awardees: AwardeeDAO.list().filter(function (r) {
-        return isApurationAward_(r) && PermanentRecordModel.matchesRound(r, context);
+        return isApurationAward_(r) && RoundModel.matches(r, context);
       }),
-      occurrences: OccurrenceDAO.list().filter(function (r) { return PermanentRecordModel.matchesRound(r, context); })
+      occurrences: OccurrenceDAO.list().filter(function (r) { return RoundModel.matches(r, context); })
     };
   }
 
@@ -28,7 +27,8 @@ var RecordLifecycleService = (function () {
     var statuses = {};
     records.awardees.concat(records.occurrences).forEach(function (r) { statuses[r.status] = true; });
     var keys = Object.keys(statuses);
-    var status = keys.length === 0 ? CONFIG.RECORD_STATUS.UNDER_REVIEW : (keys.length === 1 ? keys[0] : 'MISTO');
+    var round = RoundDAO.find(context);
+    var status = keys.length === 0 ? (round ? round.status : CONFIG.RECORD_STATUS.UNDER_REVIEW) : (keys.length === 1 ? keys[0] : 'MISTO');
     return {
       status: status,
       awardeeCount: records.awardees.length,
@@ -41,7 +41,7 @@ var RecordLifecycleService = (function () {
     var permanentContext = contextFromPayload_(context);
     var summary = statusSummary(permanentContext);
     if (summary.status === CONFIG.RECORD_STATUS.PUBLISHED || summary.status === CONFIG.RECORD_STATUS.APPROVED || summary.status === 'MISTO') {
-      throw new Error('Este contexto possui registros publicados ou homologados. Exclua os registros permanentes correspondentes antes de importar ou atualizar novamente os dados.');
+      throw new Error('Esta rodada possui registros publicados ou homologados. Conclua a homologação e a consolidação antes de iniciar outra rodada.');
     }
     return summary;
   }
@@ -91,6 +91,7 @@ var RecordLifecycleService = (function () {
     var packageId = packageIdFor_(context, payload);
 
     return LockExecutor.withScriptLock(function () {
+      RoundService.requireRound(context);
       var summary = statusSummary(context);
       if (summary.status !== CONFIG.RECORD_STATUS.UNDER_REVIEW) {
         throw new Error('Somente resultados EM APURAÇÃO podem receber novas decisões.');
@@ -99,10 +100,10 @@ var RecordLifecycleService = (function () {
       var existingAwardees = AwardeeDAO.list({ bypassCache: true });
       var existingOccurrences = OccurrenceDAO.list({ bypassCache: true });
       var contextAwardees = existingAwardees.filter(function (r) {
-        return isApurationAward_(r) && PermanentRecordModel.matchesRound(r, context);
+        return isApurationAward_(r) && RoundModel.matches(r, context);
       });
       var coursePeriods = context.regime === DataImportModel.TYPES.SEMESTRAL
-        ? ApurationEngine.semestralCoursePeriodMap(ApurationDAO.readContext({ dataType: context.regime, year: context.year, semester: context.semester })) : {};
+        ? ApurationEngine.semestralCoursePeriodMap(ApurationDAO.readContext({ dataType: context.regime, year: context.year, semester: context.semester, roundId: context.roundId })) : {};
       var prizeMap = {};
       PrizeDAO.list().forEach(function (p) { prizeMap[p.id] = p; });
 
@@ -186,7 +187,7 @@ var RecordLifecycleService = (function () {
     var allOccurrences = OccurrenceDAO.list({ bypassCache: true });
     var changed = false;
     function reopenAward(record) {
-      if (!isApurationAward_(record) || !PermanentRecordModel.matchesContext(record, normalized)) return;
+      if (!isApurationAward_(record) || !RoundModel.matches(record, normalized)) return;
       if (record.status !== CONFIG.RECORD_STATUS.PUBLISHED) return;
       record.status = CONFIG.RECORD_STATUS.UNDER_REVIEW;
       record.publishedAt = '';
@@ -195,7 +196,7 @@ var RecordLifecycleService = (function () {
       changed = true;
     }
     function reopenOccurrence(record) {
-      if (!PermanentRecordModel.matchesContext(record, normalized)) return;
+      if (!RoundModel.matches(record, normalized)) return;
       if (record.status !== CONFIG.RECORD_STATUS.PUBLISHED) return;
       record.status = CONFIG.RECORD_STATUS.UNDER_REVIEW;
       record.publishedAt = '';
@@ -208,6 +209,11 @@ var RecordLifecycleService = (function () {
     if (changed) {
       AwardeeDAO.replaceAll(allAwardees);
       OccurrenceDAO.replaceAll(allOccurrences);
+    }
+    var round = RoundDAO.find(normalized);
+    if (round && round.status === CONFIG.RECORD_STATUS.PUBLISHED) {
+      RoundService.setStatus(normalized, CONFIG.RECORD_STATUS.UNDER_REVIEW, '');
+      changed = true;
     }
     return changed;
   }

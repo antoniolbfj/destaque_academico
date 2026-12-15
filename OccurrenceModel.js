@@ -30,7 +30,7 @@ var OccurrenceModel = (function () {
     var context = PermanentRecordModel.normalizeContext(source);
     return {
       id: TextUtil.text(source.id),
-      roundId: source.roundId || null,
+      roundId: RoundModel.id(source.roundId),
       regime: context.regime,
       year: context.year,
       semester: context.semester,

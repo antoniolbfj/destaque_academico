@@ -1,115 +1,261 @@
 <script>
   /** Página pública de premiados + configuração administrativa. */
+  function publicAwardeeCell_(field, record, displayValue) {
+    var content = UiUtil.escapeHtml(displayValue);
+    if (field.key === 'curso' && record.__courseForm === 'concomitante') {
+      content += ' <span class="public-course-form">concomitante</span>';
+    }
+    return content;
+  }
+
   var PublicAwardeePortalController = (function () {
-    var state = { loaded: false, loading: false, payload: null, filters: {} };
+    var state = { loaded: false, loading: false, payload: null, filters: {}, page: 1, sort: 'name', direction: 'asc', rows: [], students: [], years: [], prizes: [], courses: [], modal: null, modalStack: [], focus: null };
+    var pageSize = 8;
+    var filterFields = { year: 'ano', course: 'curso', prize: 'premio', category: 'categoria', regime: 'regime', status: 'situacao' };
+    function node_(id) { return document.getElementById(id); }
+    function html_(value) { return UiUtil.escapeHtml(value === null || value === undefined ? '' : String(value)); }
+    function attr_(value) { return UiUtil.escapeAttr(value === null || value === undefined ? '' : String(value)); }
+    function number_(value) { return Number(value || 0).toLocaleString('pt-BR'); }
+    function textKey_(value) { return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR'); }
+    function fields_() { return (state.payload && state.payload.fields) || []; }
+    function selected_(key) { return fields_().some(function (field) { return field.key === key; }); }
+    function field_(key) { return fields_().find(function (field) { return field.key === key; }); }
 
     function init() {
-      document.getElementById('btnRestrictedAccess').addEventListener('click', function () { AppView.showLogin(); });
-      document.getElementById('btnBackToPublic').addEventListener('click', show);
-      document.getElementById('pubReload').addEventListener('click', function () { load(true); });
-    }
-
-    function show() {
-      document.getElementById('startupScreen').hidden = true;
-      document.getElementById('loginScreen').hidden = true;
-      document.getElementById('authenticatedShell').hidden = true;
-      document.body.classList.remove('authenticated-mode');
-      document.getElementById('publicHeader').hidden = false;
-      document.getElementById('publicAwardeeScreen').hidden = false;
-      document.getElementById('btnRestrictedAccess').hidden = false;
-      load(false);
-    }
-
-    function setLoading_(loading) {
-      state.loading = Boolean(loading);
-      document.getElementById('pubLoading').hidden = !loading;
-      document.getElementById('pubContent').hidden = loading;
-      document.getElementById('pubReload').disabled = loading;
-    }
-
-    async function load(force) {
-      if (state.loading) return;
-      if (state.loaded && !force) { render_(); return; }
-      setLoading_(true);
-      try {
-        state.payload = await ApiClient.publicCall('getPublicAwardeePortal', state.filters || {});
-        state.loaded = true;
-        render_();
-      } catch (error) {
-        document.getElementById('pubLoading').hidden = true;
-        document.getElementById('pubContent').hidden = false;
-        document.getElementById('pubContent').innerHTML = '<div class="public-empty"><i class="bi bi-exclamation-circle"></i><strong>Não foi possível carregar os premiados.</strong><span>' + UiUtil.escapeHtml(UiUtil.actionableErrorMessage(error, 'Tente novamente em alguns instantes.')) + '</span></div>';
-      } finally { setLoading_(false); }
-    }
-
-    function filterControl_(filter) {
-      if (filter.key === 'search') {
-        return '<label class="public-filter public-filter-search"><span>' + UiUtil.escapeHtml(filter.label) + '</span><div class="public-search"><i class="bi bi-search"></i><input id="pubFilterSearch" value="' + UiUtil.escapeAttr(state.filters.search || '') + '" placeholder="Digite o nome"></div></label>';
-      }
-      var current = state.filters[filter.key] || '';
-      var options = '<option value="">Todos</option>' + (filter.values || []).map(function (value) {
-        return '<option value="' + UiUtil.escapeAttr(value) + '"' + (String(current) === String(value) ? ' selected' : '') + '>' + UiUtil.escapeHtml(value) + '</option>';
-      }).join('');
-      return '<label class="public-filter"><span>' + UiUtil.escapeHtml(filter.label) + '</span><select data-public-filter="' + UiUtil.escapeAttr(filter.key) + '">' + options + '</select></label>';
-    }
-
-    function display_(field, value) {
-      if (value === null || value === undefined || value === '') return '—';
-      if (field.key === 'frequencia' && !isNaN(Number(value))) return Number(value).toLocaleString('pt-BR', { maximumFractionDigits: 2 }) + '%';
-      if (['media'].indexOf(field.key) >= 0 && !isNaN(Number(value))) return Number(value).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-      if (field.key === 'semestre' && value) return String(value) + 'º';
-      return String(value);
-    }
-
-    function render_() {
-      var p = state.payload || {};
-      var host = document.getElementById('pubContent');
-      document.getElementById('pubTitle').textContent = p.title || 'Premiados — Destaque Acadêmico';
-      document.getElementById('pubSubtitle').textContent = p.subtitle || '';
-      document.getElementById('pubTotal').textContent = String(Number(p.total || 0));
-      document.getElementById('pubFilters').innerHTML = (p.filters || []).map(filterControl_).join('');
-
-      if (!p.enabled) {
-        host.innerHTML = '<div class="public-empty"><i class="bi bi-eye-slash"></i><strong>Consulta pública temporariamente indisponível.</strong><span>A instituição desativou a exibição pública de premiados.</span></div>';
-        bindFilters_();
-        return;
-      }
-      if (!(p.records || []).length) {
-        host.innerHTML = '<div class="public-empty"><i class="bi bi-trophy"></i><strong>Nenhum premiado encontrado.</strong><span>Altere os filtros para consultar outros registros.</span></div>';
-        bindFilters_();
-        return;
-      }
-
-      var fields = p.fields || [];
-      var header = fields.map(function (field) { return '<th>' + UiUtil.escapeHtml(field.label) + '</th>'; }).join('');
-      var rows = (p.records || []).map(function (record) {
-        return '<tr>' + fields.map(function (field) { return '<td data-label="' + UiUtil.escapeAttr(field.label) + '">' + UiUtil.escapeHtml(display_(field, record[field.key])) + '</td>'; }).join('') + '</tr>';
-      }).join('');
-      host.innerHTML = '<div class="public-table-wrap"><table class="public-awardee-table"><thead><tr>' + header + '</tr></thead><tbody>' + rows + '</tbody></table></div>';
-      bindFilters_();
-    }
-
-    function bindFilters_() {
-      var search = document.getElementById('pubFilterSearch');
-      if (search) {
-        var timer = null;
-        search.addEventListener('input', function () {
-          clearTimeout(timer);
-          timer = setTimeout(function () { state.filters.search = search.value.trim(); state.loaded = false; load(true); }, 300);
-        });
-      }
-      document.querySelectorAll('[data-public-filter]').forEach(function (select) {
-        select.addEventListener('change', function () {
-          state.filters[select.dataset.publicFilter] = select.value;
-          state.loaded = false;
-          load(true);
-        });
+      node_('btnRestrictedAccess').addEventListener('click', function () { hideModal_(); AppView.showLogin(); });
+      node_('btnBackToPublic').addEventListener('click', show);
+      node_('pubReload').addEventListener('click', function () { load(true); });
+      node_('pubContent').addEventListener('click', dashboardClick_);
+      node_('pubDetailsContent').addEventListener('click', detailsClick_);
+      node_('pubDetailsPrevious').addEventListener('click', function () { if (state.modal) { state.modal.page = Math.max(1, state.modal.page - 1); renderModal_(); } });
+      node_('pubDetailsNext').addEventListener('click', function () { if (state.modal) { state.modal.page++; renderModal_(); } });
+      node_('pubDetailsBack').addEventListener('click', function () { if (state.modalStack.length) { state.modal = state.modalStack.pop(); renderModal_(); } });
+      node_('pubDetailsModal').addEventListener('hidden.bs.modal', function () {
+        state.modal = null; state.modalStack = [];
+        if (state.focus && state.focus.isConnected && typeof state.focus.focus === 'function') state.focus.focus();
+        state.focus = null;
       });
     }
 
+    function show() {
+      node_('startupScreen').hidden = true; node_('loginScreen').hidden = true; node_('authenticatedShell').hidden = true;
+      document.body.classList.remove('authenticated-mode');
+      node_('publicHeader').hidden = false; node_('publicAwardeeScreen').hidden = false; node_('btnRestrictedAccess').hidden = false;
+      load(false);
+    }
+    function setLoading_(loading) {
+      state.loading = Boolean(loading); node_('pubLoading').hidden = !loading; node_('pubContent').hidden = loading; node_('pubReload').disabled = loading;
+    }
+    async function load(force) {
+      if (state.loading) return;
+      if (state.loaded && !force) { renderDashboard_(); return; }
+      hideModal_(); setLoading_(true);
+      try {
+        state.payload = await ApiClient.publicCall('getPublicAwardeePortal', {});
+        state.loaded = true;
+        render_();
+      } catch (error) {
+        state.loaded = false;
+        node_('pubContent').innerHTML = '<div class="public-empty"><i class="bi bi-exclamation-circle"></i><strong>Não foi possível carregar os premiados.</strong><span>' + html_(UiUtil.actionableErrorMessage(error, 'Tente novamente em alguns instantes.')) + '</span></div>';
+      } finally { setLoading_(false); }
+    }
+    function orderedFilters_() {
+      var order = ['search', 'year', 'regime', 'course', 'prize'];
+      return ((state.payload && state.payload.filters) || []).map(function (filter, index) {
+        var position = order.indexOf(filter.key);
+        return { filter: filter, position: position < 0 ? order.length : position, index: index };
+      }).sort(function (a, b) { return a.position - b.position || a.index - b.index; }).map(function (entry) { return entry.filter; });
+    }
+    function contextualValues_(key) {
+      var field = filterFields[key], values = new Set();
+      ((state.payload && state.payload.records) || []).forEach(function (record) {
+        if (!matches_(record, key)) return;
+        var value = record[field];
+        if (value !== null && value !== undefined && String(value).trim()) values.add(String(value));
+      });
+      return Array.from(values).sort(function (a, b) { return key === 'year' ? Number(b) - Number(a) : a.localeCompare(b, 'pt-BR'); });
+    }
+    function filterOptions_(key) {
+      var current = String(state.filters[key] || ''), values = contextualValues_(key);
+      if (current && values.indexOf(current) < 0) values.unshift(current);
+      return '<option value="">Todos</option>' + values.map(function (value) { return '<option value="' + attr_(value) + '"' + (current === value ? ' selected' : '') + '>' + html_(value) + '</option>'; }).join('');
+    }
+    function updateFilterOptions_() {
+      node_('pubFilters').querySelectorAll('[data-public-filter]').forEach(function (select) {
+        var key = select.dataset.publicFilter;
+        select.innerHTML = filterOptions_(key);
+        select.value = state.filters[key] || '';
+      });
+    }
+    function filterControl_(filter) {
+      if (filter.key === 'search') return '<label class="public-filter public-filter-search"><span>Pesquisar aluno</span><div class="public-search"><i class="bi bi-search" aria-hidden="true"></i><input id="pubFilterSearch" type="search" value="' + attr_(state.filters.search || '') + '" placeholder="Nome do aluno"></div></label>';
+      return '<label class="public-filter"><span>' + html_(filter.key === 'year' ? 'Ano da premiação' : filter.label) + '</span><select data-public-filter="' + attr_(filter.key) + '">' + filterOptions_(filter.key) + '</select></label>';
+    }
+    function display_(field, value) {
+      if (value === null || value === undefined || value === '') return '—';
+      if (field.key === 'frequencia' && !isNaN(Number(value))) return Number(value).toLocaleString('pt-BR', { maximumFractionDigits: 2 }) + '%';
+      if (field.key === 'media' && !isNaN(Number(value))) return Number(value).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      if (field.key === 'semestre' && value) return String(value) + 'º';
+      return String(value);
+    }
+    function render_() {
+      var payload = state.payload || {};
+      node_('pubTitle').textContent = payload.title || 'Premiados — Destaque Acadêmico';
+      node_('pubSubtitle').textContent = payload.subtitle || '';
+      var available = {};
+      (payload.filters || []).forEach(function (filter) { available[filter.key] = true; });
+      Object.keys(state.filters).forEach(function (key) { if (!available[key]) delete state.filters[key]; });
+      node_('pubFilters').innerHTML = payload.enabled ? orderedFilters_().map(filterControl_).join('') + '<div class="public-dashboard-filter-state"><span id="pubFilterScope"></span><button id="pubClearFilters" type="button" class="public-dashboard-link">Limpar</button></div>' : '';
+      bindFilters_(); renderDashboard_();
+    }
+    function matches_(record, omittedFilter) {
+      if (omittedFilter !== 'search' && state.filters.search && selected_('nome') && textKey_(record.nome).indexOf(textKey_(state.filters.search)) < 0) return false;
+      return Object.keys(filterFields).every(function (key) { return key === omittedFilter || !state.filters[key] || !selected_(filterFields[key]) || String(record[filterFields[key]] || '') === String(state.filters[key]); });
+    }
+    function student_(index, rows) {
+      var student = ((state.payload && state.payload.students) || [])[index];
+      var matching = (rows || state.rows).find(function (row) { return row.studentIndex === index; });
+      return { index: index, profile: matching ? matching.record : student.profile || {}, count: Number(student.awardCount || 0), history: student.history || [] };
+    }
+    function studentsFor_(rows) {
+      var indexes = new Set(); rows.forEach(function (row) { if (row.studentIndex !== undefined) indexes.add(row.studentIndex); });
+      return Array.from(indexes).map(function (index) { return student_(index, rows); });
+    }
+    function courseCell_(record) { return publicAwardeeCell_({ key: 'curso' }, record, record.curso || '—'); }
+    function studentName_(student) { return selected_('nome') ? String(student.profile.nome || '—') : 'Aluno ' + (student.index + 1); }
+    function compareStudents_(a, b) {
+      var comparison;
+      if (state.sort === 'count') comparison = a.count - b.count;
+      else if (state.sort === 'course') comparison = String(a.profile.curso || '').localeCompare(String(b.profile.curso || ''), 'pt-BR');
+      else comparison = selected_('nome') ? studentName_(a).localeCompare(studentName_(b), 'pt-BR') : a.index - b.index;
+      return (state.direction === 'desc' ? -comparison : comparison) || studentName_(a).localeCompare(studentName_(b), 'pt-BR') || a.index - b.index;
+    }
+    function table_(classes, header, body, label) { return '<div class="public-dashboard-table-wrap"><table class="public-dashboard-table ' + classes + '" aria-label="' + attr_(label) + '"><thead><tr>' + header + '</tr></thead><tbody>' + body + '</tbody></table></div>'; }
+    function sortHeader_(key, label) {
+      var active = state.sort === key, sort = active ? (state.direction === 'asc' ? 'ascending' : 'descending') : 'none';
+      return '<th scope="col" aria-sort="' + sort + '"><button type="button" data-pub-sort="' + key + '" class="public-dashboard-sort">' + html_(label) + ' <span aria-hidden="true">' + (active ? (state.direction === 'asc' ? '↑' : '↓') : '↕') + '</span></button></th>';
+    }
+    function studentTable_(students, sortable) {
+      var courseVisible = selected_('curso');
+      var header = sortable ? sortHeader_('name', 'Aluno') + (courseVisible ? sortHeader_('course', 'Curso') : '') + sortHeader_('count', 'Prêmios') : '<th scope="col">Aluno</th>' + (courseVisible ? '<th scope="col">Curso</th>' : '') + '<th scope="col">Prêmios</th>';
+      var body = students.map(function (student) { return '<tr data-pub-student="' + student.index + '"><td><button type="button" class="public-dashboard-row-button" aria-haspopup="dialog" aria-label="Ver histórico completo de ' + attr_(studentName_(student)) + '">' + html_(studentName_(student)) + '</button></td>' + (courseVisible ? '<td class="public-dashboard-course">' + courseCell_(student.profile) + '</td>' : '') + '<td class="public-dashboard-number"><span class="public-dashboard-count">' + number_(student.count) + '</span></td></tr>'; }).join('') || '<tr><td colspan="' + (courseVisible ? 3 : 2) + '" class="public-dashboard-empty">Nenhum aluno encontrado. Ajuste os filtros.</td></tr>';
+      return table_('public-dashboard-student-table' + (courseVisible ? '' : ' without-course'), header, body, 'Alunos premiados e total de prêmios em todo o histórico');
+    }
+    function groups_(rows, field) {
+      var map = new Map();
+      rows.forEach(function (row) { var value = String(row.record[field] === null || row.record[field] === undefined ? '' : row.record[field]); if (!map.has(value)) map.set(value, { value: value, rows: [] }); map.get(value).rows.push(row); });
+      return Array.from(map.values());
+    }
+    function metric_(key, label, value, description, icon, action) {
+      return '<button type="button" class="public-dashboard-stat" data-pub-indicator="' + key + '" aria-haspopup="dialog"><span><span class="public-dashboard-stat-label">' + label + '</span><strong>' + number_(value) + '</strong><small>' + description + '</small><span class="public-dashboard-stat-action">' + action + ' <i class="bi bi-arrow-up-right" aria-hidden="true"></i></span></span><i class="bi bi-' + icon + '" aria-hidden="true"></i></button>';
+    }
+    function renderDashboard_() {
+      var payload = state.payload || {}, host = node_('pubContent');
+      if (!payload.enabled) { host.innerHTML = '<div class="public-empty"><i class="bi bi-eye-slash"></i><strong>Consulta pública temporariamente indisponível.</strong><span>A instituição desativou a exibição pública de premiados.</span></div>'; return; }
+      updateFilterOptions_();
+      var recordStudents = [];
+      (payload.students || []).forEach(function (student, index) { (student.recordIndexes || []).forEach(function (position) { recordStudents[position] = index; }); });
+      state.rows = (payload.records || []).map(function (record, index) { return { record: record, studentIndex: recordStudents[index] }; }).filter(function (row) { return matches_(row.record); });
+      state.students = studentsFor_(state.rows).sort(compareStudents_);
+      state.years = selected_('ano') ? groups_(state.rows, 'ano').sort(function (a, b) { return Number(a.value) - Number(b.value); }) : [];
+      state.prizes = selected_('premio') ? groups_(state.rows, 'premio').sort(function (a, b) { return b.rows.length - a.rows.length || a.value.localeCompare(b.value, 'pt-BR'); }) : [];
+      state.courses = selected_('curso') ? groups_(state.rows, 'curso').filter(function (group) { return Boolean(group.value.trim()); }).sort(function (a, b) { return a.value.localeCompare(b.value, 'pt-BR'); }) : [];
+      var active = Object.keys(state.filters).some(function (key) { return Boolean(state.filters[key]); });
+      if (node_('pubClearFilters')) node_('pubClearFilters').disabled = !active;
+      if (node_('pubFilterScope')) node_('pubFilterScope').textContent = active ? 'Indicadores e seleção de alunos respeitam os filtros.' : 'Todo o histórico público do projeto.';
+      var stats = metric_('students', 'Alunos premiados', state.students.length, 'Alunos distintos no recorte', 'mortarboard', 'Consultar alunos') + metric_('awards', 'Prêmios distribuídos', state.rows.length, 'Total de premiações no recorte', 'trophy', 'Consultar premiações');
+      if (selected_('curso')) stats += metric_('courses', 'Cursos contemplados', state.courses.length, 'Cursos com alunos premiados', 'book', 'Consultar cursos');
+      var charts = '', max = Math.max(1, ...state.years.map(function (group) { return group.rows.length; }));
+      if (selected_('ano')) {
+        var years = state.years.map(function (group, index) { return '<button type="button" class="public-dashboard-year" data-pub-year="' + index + '" aria-haspopup="dialog" aria-label="Ver ' + group.rows.length + ' premiações de ' + attr_(group.value || 'ano não informado') + '"><span class="public-dashboard-year-count">' + number_(group.rows.length) + '</span><span class="public-dashboard-year-bar" style="height:' + Math.round(group.rows.length / max * 130) + 'px" aria-hidden="true"></span><span>' + html_(group.value || '—') + '</span></button>'; }).join('') || '<div class="public-dashboard-empty">Sem premiações neste recorte.</div>';
+        charts += '<section class="public-dashboard-panel"><h3>Premiações ao longo do tempo</h3><p>Prêmios distribuídos por ano</p><div class="public-dashboard-timeline" aria-label="Premiações por ano">' + years + '</div><small>Clique em um ano para ver suas premiações.</small></section>';
+      }
+      if (selected_('premio')) {
+        var prizes = state.prizes.map(function (group, index) { return '<button type="button" class="public-dashboard-prize" data-pub-prize="' + index + '" aria-haspopup="dialog" aria-label="Ver ' + group.rows.length + ' premiações: ' + attr_(group.value || 'prêmio não informado') + '"><span><span>' + html_(group.value || 'Não informado') + '</span><b>' + number_(group.rows.length) + '</b></span><span class="public-dashboard-track" aria-hidden="true"><span style="width:' + group.rows.length / Math.max(1, state.rows.length) * 100 + '%"></span></span></button>'; }).join('') || '<div class="public-dashboard-empty">Sem premiações neste recorte.</div>';
+        charts += '<section class="public-dashboard-panel"><h3>Prêmios distribuídos</h3><p>Quantidade por tipo de prêmio</p><div class="public-dashboard-distribution" aria-label="Distribuição de prêmios">' + prizes + '</div><small>Clique em um prêmio para consultar os registros.</small></section>';
+      }
+      var pages = Math.max(1, Math.ceil(state.students.length / pageSize)); state.page = Math.min(state.page, pages);
+      var start = (state.page - 1) * pageSize;
+      var table = '<section class="public-dashboard-students"><div class="public-dashboard-section-head"><div><h3>Alunos premiados</h3><p aria-live="polite">' + number_(state.students.length) + ' alunos neste recorte · prêmios do histórico completo</p></div><span>Clique na linha para ver as premiações.</span></div>' + studentTable_(state.students.slice(start, start + pageSize), true) + '<div class="public-dashboard-pagination"><span aria-live="polite">' + (state.students.length ? (start + 1) + '–' + Math.min(start + pageSize, state.students.length) + ' de ' + number_(state.students.length) + ' alunos' : 'Nenhum resultado') + '</span><div><button type="button" data-pub-page="previous" class="btn btn-sm btn-outline-success"' + (state.page <= 1 ? ' disabled' : '') + '>Anterior</button><button type="button" data-pub-page="next" class="btn btn-sm btn-outline-success"' + (state.page >= pages ? ' disabled' : '') + '>Próxima</button></div></div></section>';
+      host.innerHTML = '<section class="public-dashboard-stats" aria-label="Indicadores do recorte">' + stats + '</section>' + (charts ? '<div class="public-dashboard-charts">' + charts + '</div>' : '') + table;
+    }
+    function bindFilters_() {
+      var search = node_('pubFilterSearch');
+      if (search) search.addEventListener('input', function () { state.filters.search = search.value.trim(); state.page = 1; renderDashboard_(); });
+      node_('pubFilters').querySelectorAll('[data-public-filter]').forEach(function (select) { select.addEventListener('change', function () { state.filters[select.dataset.publicFilter] = select.value; state.page = 1; renderDashboard_(); }); });
+      var clear = node_('pubClearFilters');
+      if (clear) clear.addEventListener('click', function () { state.filters = {}; state.page = 1; if (search) search.value = ''; node_('pubFilters').querySelectorAll('[data-public-filter]').forEach(function (select) { select.value = ''; }); renderDashboard_(); });
+    }
+    function dashboardClick_(event) {
+      var target = event.target.closest('[data-pub-sort],[data-pub-page],[data-pub-student],[data-pub-indicator],[data-pub-year],[data-pub-prize]');
+      if (!target) return;
+      var data = target.dataset;
+      if (data.pubSort !== undefined) { state.direction = state.sort === data.pubSort ? (state.direction === 'asc' ? 'desc' : 'asc') : (data.pubSort === 'count' ? 'desc' : 'asc'); state.sort = data.pubSort; state.page = 1; renderDashboard_(); }
+      else if (data.pubPage !== undefined) { state.page = Math.max(1, state.page + (data.pubPage === 'next' ? 1 : -1)); renderDashboard_(); }
+      else if (data.pubStudent !== undefined) openStudent_(Number(data.pubStudent), false);
+      else if (data.pubIndicator !== undefined) openDetails_(data.pubIndicator, { students: 'Alunos premiados', awards: 'Prêmios distribuídos', courses: 'Cursos contemplados' }[data.pubIndicator], state.rows, false);
+      else if (data.pubYear !== undefined) { var year = state.years[Number(data.pubYear)]; if (year) openDetails_('awards', 'Premiações de ' + (year.value || 'ano não informado'), year.rows, false); }
+      else if (data.pubPrize !== undefined) { var prize = state.prizes[Number(data.pubPrize)]; if (prize) openDetails_('awards', prize.value || 'Prêmio não informado', prize.rows, false); }
+    }
+    function openDetails_(type, title, rows, nested) {
+      if (nested && state.modal) state.modalStack.push(state.modal); else { state.modalStack = []; state.focus = document.activeElement; }
+      state.modal = { type: type, title: title, rows: rows.slice(), page: 1 };
+      renderModal_(); bootstrap.Modal.getOrCreateInstance(node_('pubDetailsModal')).show();
+    }
+    function openStudent_(index, nested) {
+      var source = ((state.payload && state.payload.students) || [])[index]; if (!source) return;
+      var student = student_(index);
+      openDetails_('student', studentName_(student), (source.history || []).map(function (record) { return { record: record, studentIndex: index }; }), nested);
+    }
+    function awardTable_(rows, isStudent) {
+      var columns = fields_().filter(function (field) { return !isStudent || field.key !== 'nome'; });
+      if (!columns.length) columns = fields_();
+      var header = columns.map(function (field) { return '<th scope="col">' + html_(field.label) + '</th>'; }).join('');
+      var body = rows.map(function (row) {
+        return '<tr' + (!isStudent && row.studentIndex !== undefined ? ' data-pub-student="' + row.studentIndex + '"' : '') + '>' + columns.map(function (field, index) {
+          var content = publicAwardeeCell_(field, row.record, display_(field, row.record[field.key]));
+          if (!isStudent && index === 0 && row.studentIndex !== undefined) content = '<button type="button" class="public-dashboard-row-button" aria-label="Ver histórico completo de ' + attr_(studentName_(student_(row.studentIndex))) + '">' + content + '</button>';
+          return '<td>' + content + '</td>';
+        }).join('') + '</tr>';
+      }).join('');
+      return table_('public-dashboard-award-table', header, body, isStudent ? 'Histórico completo de premiações do aluno' : 'Registros que compõem a consulta');
+    }
+    function renderModal_() {
+      var modal = state.modal; if (!modal) return;
+      var items, subtitle, render;
+      if (modal.type === 'students') {
+        items = studentsFor_(modal.rows).sort(function (a, b) { return studentName_(a).localeCompare(studentName_(b), 'pt-BR'); });
+        subtitle = number_(items.length) + ' alunos neste recorte · prêmios do histórico completo';
+        render = function (visible) { return studentTable_(visible, false); };
+      } else if (modal.type === 'courses') {
+        items = groups_(modal.rows, 'curso').filter(function (group) { return Boolean(group.value.trim()); }).sort(function (a, b) { return a.value.localeCompare(b.value, 'pt-BR'); }); modal.courseGroups = items;
+        subtitle = number_(items.length) + ' cursos contemplados · filtros selecionados';
+        render = function (visible) {
+          return table_('public-dashboard-course-table', '<th scope="col">Curso</th><th scope="col">Alunos</th><th scope="col">Prêmios</th>', visible.map(function (group) { return '<tr data-pub-course="' + items.indexOf(group) + '"><td><button type="button" class="public-dashboard-row-button">' + courseCell_(group.rows[0].record) + '</button></td><td class="public-dashboard-number">' + number_(studentsFor_(group.rows).length) + '</td><td class="public-dashboard-number">' + number_(group.rows.length) + '</td></tr>'; }).join(''), 'Cursos que compõem o indicador');
+        };
+      } else {
+        items = modal.rows;
+        subtitle = number_(items.length) + ' ' + (items.length === 1 ? 'premiação' : 'premiações') + (modal.type === 'student' ? ' · histórico completo' : ' no recorte selecionado');
+        render = function (visible) { return awardTable_(visible, modal.type === 'student'); };
+      }
+      var pages = Math.max(1, Math.ceil(items.length / pageSize)); modal.page = Math.min(modal.page, pages);
+      var start = (modal.page - 1) * pageSize;
+      node_('pubDetailsTitle').textContent = modal.title; node_('pubDetailsSubtitle').textContent = subtitle;
+      node_('pubDetailsContent').innerHTML = items.length ? render(items.slice(start, start + pageSize)) : '<div class="public-dashboard-empty">Nenhum registro neste recorte.</div>';
+      node_('pubDetailsPagination').hidden = pages <= 1;
+      node_('pubDetailsPage').textContent = items.length ? (start + 1) + '–' + Math.min(start + pageSize, items.length) + ' de ' + number_(items.length) : 'Nenhum resultado';
+      node_('pubDetailsPrevious').disabled = modal.page <= 1; node_('pubDetailsNext').disabled = modal.page >= pages; node_('pubDetailsBack').hidden = !state.modalStack.length;
+    }
+    function detailsClick_(event) {
+      var target = event.target.closest('[data-pub-student],[data-pub-course]'); if (!target || !state.modal) return;
+      if (target.dataset.pubStudent !== undefined) openStudent_(Number(target.dataset.pubStudent), true);
+      else { var group = (state.modal.courseGroups || [])[Number(target.dataset.pubCourse)]; if (group) openDetails_('awards', group.value || 'Curso não informado', group.rows, true); }
+    }
+    function hideModal_() { var modal = bootstrap.Modal.getInstance(node_('pubDetailsModal')); if (modal) modal.hide(); state.modal = null; state.modalStack = []; }
     function invalidate() { state.loaded = false; state.payload = null; }
     return Object.freeze({ init: init, show: show, load: load, invalidate: invalidate });
   })();
+
 
   var PublicAwardeeSettingsController = (function () {
     var state = { workspace: null, selectedFields: [], loading: false };
@@ -229,7 +375,7 @@
         document.getElementById('pubCfgPreviewTable').innerHTML = '<div class="public-empty compact"><strong>Selecione ao menos um campo.</strong></div>';
         return;
       }
-      document.getElementById('pubCfgPreviewTable').innerHTML = '<div class="public-table-wrap"><table class="public-awardee-table"><thead><tr>' + fields.map(function (field) { return '<th>' + UiUtil.escapeHtml(field.label) + '</th>'; }).join('') + '</tr></thead><tbody>' + records.map(function (record) { return '<tr>' + fields.map(function (field) { return '<td>' + UiUtil.escapeHtml(display_(field, record[field.key])) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>';
+      document.getElementById('pubCfgPreviewTable').innerHTML = '<div class="public-table-wrap"><table class="public-awardee-table"><thead><tr>' + fields.map(function (field) { return '<th>' + UiUtil.escapeHtml(field.label) + '</th>'; }).join('') + '</tr></thead><tbody>' + records.map(function (record) { return '<tr>' + fields.map(function (field) { return '<td>' + publicAwardeeCell_(field, record, display_(field, record[field.key])) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>';
     }
 
     async function save() {

@@ -1,6 +1,6 @@
 /**
  * Catálogo físico da base e criação/migração idempotente das tabelas.
- * O instalador usa este arquivo como fonte única de verdade para as 11 abas.
+ * O instalador usa este arquivo como fonte única de verdade para as tabelas.
  */
 var InstallationSchema = (function () {
   function prizeHeaders_() {
@@ -15,7 +15,7 @@ var InstallationSchema = (function () {
       h.CLASS_GROUP, h.LANGUAGE, h.AVERAGE, h.FREQUENCY, h.CLASSIFICATION_INDICATOR, h.CLASSIFICATION_VALUE,
       h.POSITION, h.JUSTIFICATION, h.STATUS, h.REGISTERED_AT, h.REGISTERED_BY_EMAIL, h.REGISTERED_BY_NAME,
       h.PUBLISHED_AT, h.PUBLISHED_BY_EMAIL, h.PUBLISHED_BY_NAME, h.APPROVED_AT, h.APPROVED_BY_EMAIL,
-      h.APPROVED_BY_NAME, h.ORIGIN, h.PACKAGE_ID, h.ADMIN_REFERENCE
+      h.APPROVED_BY_NAME, h.ORIGIN, h.PACKAGE_ID, h.ADMIN_REFERENCE, h.ROUND_ID
     ];
   }
 
@@ -25,7 +25,7 @@ var InstallationSchema = (function () {
       h.ID, h.REGIME, h.YEAR, h.SEMESTER, h.RA, h.NAME, h.EFFECTIVE_FROM, h.EFFECTIVE_TO,
       h.JUSTIFICATION, h.STATUS, h.REGISTERED_AT, h.REGISTERED_BY_EMAIL, h.REGISTERED_BY_NAME,
       h.PUBLISHED_AT, h.PUBLISHED_BY_EMAIL, h.PUBLISHED_BY_NAME, h.APPROVED_AT,
-      h.APPROVED_BY_EMAIL, h.APPROVED_BY_NAME, h.PACKAGE_ID, h.SCOPE
+      h.APPROVED_BY_EMAIL, h.APPROVED_BY_NAME, h.PACKAGE_ID, h.ROUND_ID, h.SCOPE
     ];
   }
 
@@ -51,7 +51,7 @@ var InstallationSchema = (function () {
 
   function definitions() {
     return [
-      { name: CONFIG.MATRICES_SHEET_NAME, headers: ['CURSO', 'PERÍODO', 'NÚMERO DE DISCIPLINAS'], minRows: 1000 },
+      { name: CONFIG.MATRICES_SHEET_NAME, headers: MatrixModel.headers(), minRows: 1000 },
       { name: CONFIG.USERS_SHEET_NAME, headers: userHeaders_(), minRows: 1000 },
       { name: CONFIG.PRIZES_SHEET_NAME, headers: prizeHeaders_(), minRows: 1000 },
       { name: CONFIG.ANNUAL_SHEET_NAME, headers: DataImportModel.schema(DataImportModel.TYPES.ANNUAL).targetHeaders.slice(), minRows: 10000 },
@@ -59,6 +59,7 @@ var InstallationSchema = (function () {
       { name: CONFIG.CENID_SHEET_NAME, headers: DataImportModel.schema(DataImportModel.TYPES.CENID).targetHeaders.slice(), minRows: 5000 },
       { name: CONFIG.AWARDEES_SHEET_NAME, headers: awardeeHeaders_(), minRows: 5000 },
       { name: CONFIG.OCCURRENCES_SHEET_NAME, headers: occurrenceHeaders_(), minRows: 5000 },
+      { name: CONFIG.ROUNDS_SHEET_NAME, headers: RoundModel.headers(), minRows: 1000 },
       { name: CONFIG.PARAMETERS_SHEET_NAME, headers: parameterHeaders_(), minRows: 1000 },
       { name: CONFIG.PARAMETER_PACKAGES_SHEET_NAME, headers: packageHeaders_(), minRows: 1000 },
       { name: CONFIG.PARAMETER_RULES_SHEET_NAME, headers: ruleHeaders_(), minRows: 5000 }
@@ -153,19 +154,51 @@ var InstallationSchema = (function () {
     }
   }
 
+  // Acrescenta e preenche somente a coluna de rodada, sem regravar as demais células.
+  function ensureRoundColumn(sheet, expected) {
+    var previous = expected.slice(0, -1);
+    var width = expected.length;
+    ensureCapacity_(sheet, 2, width);
+    var lastRow = Math.max(1, sheet.getLastRow());
+    var headers = sheet.getRange(1, 1, 1, width).getValues()[0];
+    if (!exactHeaders_(headers, previous) || (TextUtil.text(headers[width - 1]) && headers[width - 1] !== 'ID_RODADA')) {
+      throw new Error('Estrutura inesperada em ' + sheet.getName() + '. Nenhum registro foi reordenado ou apagado.');
+    }
+    var rows = lastRow > 1 ? sheet.getRange(2, 1, lastRow - 1, width).getValues() : [];
+    var formulas = lastRow > 1 ? sheet.getRange(2, width, lastRow - 1, 1).getFormulas() : [];
+    if (!TextUtil.text(headers[width - 1]) && rows.some(function (row, index) {
+      return TextUtil.text(row[width - 1]) || formulas[index][0];
+    })) throw new Error('A coluna destinada a ID_RODADA já contém dados em ' + sheet.getName() + '.');
+    var missing = [];
+    rows.forEach(function (row, index) {
+      if (TextUtil.text(row[width - 1]) || formulas[index][0]) { RoundModel.id(row[width - 1]); return; }
+      if (row.slice(0, -1).some(function (value) { return TextUtil.text(value) !== ''; })) missing.push(index);
+    });
+    if (headers[width - 1] !== 'ID_RODADA') sheet.getRange(1, width).setValue('ID_RODADA');
+    var start = null;
+    function write(end) {
+      if (start === null) return;
+      sheet.getRange(start + 2, width, end - start, 1).setValues(new Array(end - start).fill(null).map(function () { return [1]; }));
+      start = null;
+    }
+    missing.forEach(function (index, offset) {
+      if (start === null) start = index;
+      if (offset === missing.length - 1 || missing[offset + 1] !== index + 1) write(index + 1);
+    });
+    return { sheet: sheet.getName(), changed: headers[width - 1] !== 'ID_RODADA' || missing.length > 0, filledRows: missing.length };
+  }
+
   // Em bases existentes, acrescentar só o cabeçalho. O modelo trata células vazias como CPF.
   function ensureOccurrenceScope(sheet, expected) {
     var width = expected.length;
     ensureCapacity_(sheet, 2, width);
     var headers = sheet.getRange(1, 1, 1, width).getValues()[0];
-    if (exactHeaders_(headers, expected)) return { sheet: sheet.getName(), changed: false };
-    var previous = expected.slice(0, -1);
-    if (!exactHeaders_(headers, previous)) {
-      throw new Error('Confira os cabeçalhos de OCORRÊNCIAS antes de acrescentar a abrangência.');
-    }
-    if (sheet.getLastColumn() >= width) {
+    var hasScope = exactHeaders_(headers, expected);
+    if (!hasScope && sheet.getLastColumn() >= width) {
       throw new Error('A coluna destinada a ABRANGÊNCIA já contém dados em OCORRÊNCIAS.');
     }
+    var migration = ensureRoundColumn(sheet, expected.slice(0, -1));
+    if (hasScope) return migration;
     sheet.getRange(1, width).setValue(CONFIG.OCCURRENCE_HEADERS.SCOPE);
     return { sheet: sheet.getName(), changed: true };
   }
@@ -189,6 +222,14 @@ var InstallationSchema = (function () {
 
     if (!created && definition.name === CONFIG.OCCURRENCES_SHEET_NAME && sheet.getLastRow() > 0) {
       migrated = ensureOccurrenceScope(sheet, expected).changed;
+      preservedRows = Math.max(0, lastRow - 1);
+    } else if (!created && definition.name === CONFIG.MATRICES_SHEET_NAME) {
+      var matrixMigration = MatrixDAO.ensureStatusColumn(sheet);
+      migrated = matrixMigration.changed;
+      preservedRows = Math.max(0, lastRow - 1);
+    } else if (!created && expected[expected.length - 1] === 'ID_RODADA') {
+      var roundMigration = ensureRoundColumn(sheet, expected);
+      migrated = roundMigration.changed;
       preservedRows = Math.max(0, lastRow - 1);
     } else if (!exactHeaders_(currentHeaders, expected)) {
       var oldMap = headerMap_(currentHeaders);
@@ -236,6 +277,7 @@ var InstallationSchema = (function () {
     }
 
     SpreadsheetGateway.reset();
+    RoundService.registerLegacy();
     return {
       results: results,
       created: results.filter(function (r) { return r.created; }).length,
@@ -254,7 +296,11 @@ var InstallationSchema = (function () {
         issues.push('Aba ausente: ' + definition.name);
         return;
       }
-      var headers = sheet.getRange(1, 1, 1, definition.headers.length).getValues()[0] || [];
+      // A migração de MATRIZES usa um lote atômico; a API evita ler um cabeçalho
+      // antigo do cache de leitura do SpreadsheetApp nesta mesma execução.
+      var headers = definition.name === CONFIG.MATRICES_SHEET_NAME
+        ? ((Sheets.Spreadsheets.Values.get(ss.getId(), "'MATRIZES'!A1:D1").values || [])[0] || [])
+        : (sheet.getRange(1, 1, 1, definition.headers.length).getValues()[0] || []);
       if (!exactHeaders_(headers, definition.headers)) issues.push('Cabeçalhos inválidos: ' + definition.name);
     });
     return { ok: issues.length === 0, issues: issues, total: definitionsList.length };
@@ -266,6 +312,7 @@ var InstallationSchema = (function () {
 
   return Object.freeze({
     occurrenceHeaders: occurrenceHeaders_,
+    ensureRoundColumn: ensureRoundColumn,
     ensureOccurrenceScope: ensureOccurrenceScope,
     definitions: definitions,
     ensureAll: ensureAll,

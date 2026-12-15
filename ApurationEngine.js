@@ -182,7 +182,12 @@ var ApurationEngine = (function () {
 
     return Object.keys(byRa).map(function (ra) {
       var item = byRa[ra];
-      var semesters = item.firstEnrollment ? Math.max(1, Math.round(daysBetween_(item.firstEnrollment, ref) / 185.5)) : null;
+      var importYear = Number(item.rows[0][idx.ANO]);
+      var importSemester = Number(item.rows[0][idx.SEMESTRE]);
+      // Inclui o semestre de ingresso e o semestre do conjunto importado.
+      var semesters = item.firstEnrollment ? Math.max(1,
+        (importYear - item.firstEnrollment.getFullYear()) * 2 +
+        importSemester - Math.floor(item.firstEnrollment.getMonth() / 6)) : null;
       var expected = semesters === null ? null : expectedDisciplines_(matrix, item.CURSO, semesters);
       var considered = [];
       var failures = 0;

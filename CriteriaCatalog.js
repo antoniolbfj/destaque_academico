@@ -6,7 +6,7 @@ var CriteriaCatalog = (function () {
     { key: 'DISCIPLINA', label: 'Componente curricular', type: 'TEXT', regimes: ['SEMESTRAL'], kind: 'COMPONENT', source: 'Disciplina' },
     { key: 'MOVIMENTO_ATUAL', label: 'Movimento atual', type: 'TEXT', regimes: ['SEMESTRAL','CENID'], kind: 'COLUMN', source: 'Movimento atual' },
     { key: 'PERIODO', label: 'Período do componente', type: 'NUMBER', regimes: ['SEMESTRAL','CENID'], kind: 'COLUMN', source: 'Período' },
-    { key: 'SEMESTRES_CURSADOS', label: 'Semestres cursados', type: 'NUMBER', regimes: ['SEMESTRAL'], kind: 'INDICATOR', source: 'Data da matrícula + data de referência' },
+    { key: 'SEMESTRES_CURSADOS', label: 'Semestres cursados', type: 'NUMBER', regimes: ['SEMESTRAL'], kind: 'INDICATOR', source: 'Data da matrícula + ano/semestre do conjunto importado' },
     { key: 'DISCIPLINAS_PREVISTAS', label: 'Disciplinas previstas no período', type: 'NUMBER', regimes: ['SEMESTRAL'], kind: 'INDICATOR', source: 'MATRIZES: Curso/PPC + Semestres cursados' },
     { key: 'DISCIPLINAS_CURSADAS_PERIODO', label: 'Disciplinas cursadas do período', type: 'NUMBER', regimes: ['SEMESTRAL'], kind: 'INDICATOR', source: 'SEMESTRAL: Situação + Período + Disciplina' },
     { key: 'MINIMO_50_MAIS_1', label: 'Mínimo 50% + 1', type: 'NUMBER', regimes: ['SEMESTRAL'], kind: 'INDICATOR', source: 'Disciplinas previstas ÷ 2 + 1' },

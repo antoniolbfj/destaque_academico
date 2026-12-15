@@ -5,8 +5,7 @@
  * - a planilha matriz oficial nunca é instalada;
  * - a cópia é identificada pelo ID físico herdado em intervalo nomeado;
  * - cada instalação vincula o Web App à própria cópia;
- * - instalações ativas nunca podem ser preparadas ou reinstaladas;
- * - etapas repetidas durante uma retomada não duplicam seeds;
+ * - execução repetida é idempotente e não duplica seeds;
  * - falhas parciais podem ser retomadas com segurança.
  */
 var InstallerService = (function () {
@@ -109,43 +108,28 @@ var InstallerService = (function () {
     return true;
   }
 
+  function sheetIsBlank_(sheet) {
+    if (!sheet) return true;
+    if (sheet.getLastRow() > 1 || sheet.getLastColumn() > 1) {
+      var values = sheet.getDataRange().getDisplayValues();
+      return !values.some(function (row) { return row.some(function (value) { return TextUtil.text(value) !== ''; }); });
+    }
+    return TextUtil.text(sheet.getRange(1, 1).getDisplayValue()) === '';
+  }
+
   function installerSheet_(ss, create) {
-    var name = cfg_().INSTALLER_SHEET_NAME || 'INSTALADORA';
-    // Reconhece também a superfície das instalações anteriores à mudança de nome.
-    var sheet = ss.getSheetByName(name) || ss.getSheetByName(cfg_().ACTIVE_SHEET_NAME || 'INSTALAÇÃO ATIVA') || ss.getSheetByName('INSTALAÇÃO');
+    var name = cfg_().INSTALLER_SHEET_NAME || 'INSTALAÇÃO';
+    var sheet = ss.getSheetByName(name);
     if (!sheet && create) sheet = ss.insertSheet(name, 0);
     return sheet || null;
   }
 
-  function isProduction_(ss) {
-    // Não deixe uma propriedade divergente ou uma cópia de produção apagar o
-    // marcador READY antes da checagem de segurança.
-    if (readState_(ss) === STATES.READY || namedValue_(ss, cfg_().STATE_RANGE) === STATES.READY) return true;
-    try {
-      if (cfg_().LEGACY_SCRIPT_ID && String(ScriptApp.getScriptId()) === String(cfg_().LEGACY_SCRIPT_ID)) return true;
-    } catch (error) {}
-    return false;
-  }
-
-  function assertNotProduction_(ss) {
-    if (isProduction_(ss)) throw new Error('Operação bloqueada: esta planilha já possui uma instalação em produção. Não é permitido preparar a planilha ou instalar o sistema novamente.');
-  }
-
-  function assertCanPrepare_(ss) {
-    assertNotProduction_(ss);
-    if (readState_(ss) === STATES.INSTALLING) {
-      throw new Error('Existe uma instalação em andamento. Conclua ou retome o assistente antes de preparar uma planilha instaladora.');
+  function ensureOnlyBlankSource_(ss) {
+    var sheets = ss.getSheets();
+    var nonBlank = sheets.filter(function (sheet) { return !sheetIsBlank_(sheet); });
+    if (nonBlank.length) {
+      throw new Error('A preparação do instalador exige uma planilha recém-criada e vazia. Foi encontrado conteúdo em: ' + nonBlank.map(function (s) { return s.getName(); }).join(', ') + '.');
     }
-  }
-
-  function assertCanPrepare() {
-    assertCanPrepare_(activeSpreadsheet_());
-    return true;
-  }
-
-  function isPrepared_(ss) {
-    return Boolean(templateId_(ss) && installerSheet_(ss, false) &&
-      namedValue_(ss, cfg_().DISTRIBUTION_ID_RANGE) && namedValue_(ss, cfg_().SCHEMA_VERSION_RANGE) && stateCell_(ss));
   }
 
   function styleInstallerSheet_(ss, sheet) {
@@ -162,14 +146,14 @@ var InstallerService = (function () {
     sheet.getRange('A1:H3').merge().setValue(CONFIG.APP_NAME)
       .setBackground('#0c5a36').setFontColor('#ffffff').setFontWeight('bold').setFontSize(22)
       .setHorizontalAlignment('center').setVerticalAlignment('middle');
-    sheet.getRange('A4:H4').merge().setValue('Bem-vindo ao Destaque Acadêmico Top+ · PLANILHA INSTALADORA')
+    sheet.getRange('A4:H4').merge().setValue('INSTALADOR OFICIAL · esta planilha é apenas a matriz de distribuição')
       .setBackground('#e8f3ed').setFontColor('#174c37').setFontWeight('bold').setFontSize(10)
       .setHorizontalAlignment('center').setVerticalAlignment('middle');
 
     var steps = [
       ['1', 'Clique em FAZER UMA CÓPIA para criar sua própria instalação no Google Drive.'],
       ['2', 'Abra a cópia criada. Não execute a instalação nesta matriz oficial.'],
-      ['3', 'Na cópia, use o menu Destaque Acadêmico > Instalar Destaque Acadêmico Top+.'],
+      ['3', 'Na cópia, use o menu Destaque Acadêmico > Instalar sistema.'],
       ['4', 'Conclua o assistente e siga as orientações finais para publicar o Aplicativo da Web.']
     ];
     var startRow = 6;
@@ -199,7 +183,7 @@ var InstallerService = (function () {
       .setBackground('#f5f8f6').setFontColor('#4d5f56').setFontSize(10).setWrap(true)
       .setHorizontalAlignment('center').setVerticalAlignment('middle');
 
-    sheet.getRange('A18:H20').merge().setValue('O Destaque Acadêmico Top+ organiza dados acadêmicos, aplica critérios de apuração e gerencia premiações. Esta matriz deve ser copiada antes da instalação; a base será criada somente na cópia.')
+    sheet.getRange('A18:H20').merge().setValue('Segurança: a matriz oficial nunca recebe as abas da base de dados. A cópia é identificada pelo ID físico da planilha e a instalação é idempotente.')
       .setBackground('#f7faf8').setFontColor('#66756d').setFontSize(9).setWrap(true)
       .setHorizontalAlignment('center').setVerticalAlignment('middle');
 
@@ -218,33 +202,37 @@ var InstallerService = (function () {
 
   function prepareOfficialTemplate() {
     var ss = activeSpreadsheet_();
-    var lock = LockService.getScriptLock();
-    lock.waitLock(CONFIG.PERFORMANCE.LOCK_TIMEOUT_MS);
-    try {
-      // Revalida após a confirmação do usuário e sob o mesmo lock do instalador.
-      assertCanPrepare_(ss);
-      // Uma aba nova evita herdar filtros, mesclagens, gráficos ou formatações
-      // arbitrárias. Ela fica visível antes de excluir as demais abas.
-      var sheet = ss.insertSheet();
-      sheet.showSheet();
-      ss.setActiveSheet(sheet);
-      ss.getSheets().slice().forEach(function (other) {
-        if (other.getSheetId() !== sheet.getSheetId()) ss.deleteSheet(other);
+    var refreshingPreparedTemplate = isTemplate_(ss);
+    if (refreshingPreparedTemplate) {
+      var unexpected = ss.getSheets().filter(function (sheet) {
+        return sheet.getName() !== (cfg_().INSTALLER_SHEET_NAME || 'INSTALAÇÃO');
       });
-      sheet.setName(cfg_().INSTALLER_SHEET_NAME || 'INSTALADORA');
-
-      SpreadsheetGateway.clearBinding();
-      props_().deleteProperty(cfg_().STATE_PROPERTY);
-      props_().deleteProperty(cfg_().RUN_PROPERTY);
-      props_().deleteProperty((CONFIG.PUBLIC_PORTAL || {}).CONFIG_PROPERTY || 'TOPPLUS_PUBLIC_AWARDEE_CONFIG_V1');
-      try { ss.setSpreadsheetTimeZone(cfg_().TIMEZONE || 'America/Sao_Paulo'); } catch (error) {}
-      try { ss.rename('DESTAQUE ACADÊMICO — INSTALADORA'); } catch (error2) {}
-      styleInstallerSheet_(ss, sheet);
-      SpreadsheetApp.flush();
-      return getState();
-    } finally {
-      lock.releaseLock();
+      if (unexpected.length) {
+        throw new Error('A matriz já está identificada como instalador, mas possui abas adicionais. A atualização foi bloqueada por segurança: ' + unexpected.map(function (sheet) { return sheet.getName(); }).join(', ') + '.');
+      }
+    } else {
+      ensureOnlyBlankSource_(ss);
     }
+    var sheets = ss.getSheets();
+    var sheet = sheets[0] || ss.insertSheet(cfg_().INSTALLER_SHEET_NAME || 'INSTALAÇÃO');
+    if (sheet.getName() !== (cfg_().INSTALLER_SHEET_NAME || 'INSTALAÇÃO')) sheet.setName(cfg_().INSTALLER_SHEET_NAME || 'INSTALAÇÃO');
+    ss.getSheets().slice().forEach(function (other) {
+      if (other.getSheetId() !== sheet.getSheetId()) {
+        if (!sheetIsBlank_(other)) throw new Error('Existe conteúdo fora da aba de instalação. A preparação foi interrompida.');
+        ss.deleteSheet(other);
+      }
+    });
+
+    SpreadsheetGateway.clearBinding();
+    props_().deleteProperty(cfg_().STATE_PROPERTY);
+    props_().deleteProperty(cfg_().RUN_PROPERTY);
+    props_().deleteProperty((CONFIG.PUBLIC_PORTAL || {}).CONFIG_PROPERTY || 'TOPPLUS_PUBLIC_AWARDEE_CONFIG_V1');
+    try { ss.setSpreadsheetTimeZone(cfg_().TIMEZONE || 'America/Sao_Paulo'); } catch (error) {}
+    try { ss.rename('DESTAQUE ACADÊMICO — INSTALADOR'); } catch (error2) {}
+    styleInstallerSheet_(ss, sheet);
+    ss.setActiveSheet(sheet);
+    SpreadsheetApp.flush();
+    return getState();
   }
 
   function hasManagedSheets_(ss) {
@@ -253,7 +241,7 @@ var InstallerService = (function () {
 
   function assertPrepared_(ss) {
     var template = templateId_(ss);
-    if (!isPrepared_(ss)) throw new Error('Esta planilha não foi preparada como instaladora. Use Preparar Planilha Instaladora e faça uma cópia antes de instalar.');
+    if (!template) throw new Error('Esta planilha não foi preparada como instalador oficial. Execute prepareOfficialInstallerTemplate() em uma planilha nova e vazia.');
     return template;
   }
 
@@ -266,7 +254,7 @@ var InstallerService = (function () {
   }
 
   function reconcileCopiedInstallation_(ss) {
-    if (isProduction_(ss) || !templateId_(ss) || isTemplate_(ss)) return false;
+    if (!templateId_(ss) || isTemplate_(ss)) return false;
     var configured = SpreadsheetGateway.getConfiguredSpreadsheetId();
     if (configured && String(configured) !== String(ss.getId())) {
       // Segurança contra cópia de uma instalação já concluída: uma nova cópia
@@ -277,31 +265,6 @@ var InstallerService = (function () {
       return true;
     }
     return false;
-  }
-
-  function activateInstallationSheet_(ss) {
-    var sheet = installerSheet_(ss, false);
-    if (!sheet) throw new Error('A aba da planilha instaladora não foi encontrada.');
-    sheet.setName(cfg_().ACTIVE_SHEET_NAME || 'INSTALAÇÃO ATIVA');
-    sheet.getRange('A4:H4').setValue('Bem-vindo ao Destaque Acadêmico Top+ · INSTALAÇÃO ATIVA');
-    sheet.getRange('A6:H9').breakApart().clearContent().merge()
-      .setValue('O Destaque Acadêmico Top+ organiza dados acadêmicos, aplica critérios de apuração e gerencia o reconhecimento e a premiação de estudantes. Esta planilha contém a base de dados da sua instalação.')
-      .setWrap(true).setVerticalAlignment('middle').setHorizontalAlignment('left')
-      .setBackground('#f5f8f6').setFontColor('#4d5f56').setFontWeight('normal').setFontSize(11);
-    sheet.getRange('A11:H12').setValue('Sua instalação está ativa. Bem-vindo! As tabelas da base de dados foram criadas e estão ocultas nesta planilha.')
-      .setBackground('#e7f5ec').setFontColor('#165c39');
-    sheet.getRange('A14:D15').clearContent().setValue('INSTALAÇÃO ATIVA').setBackground('#0c5a36').setFontColor('#ffffff');
-    sheet.getRange('E14:H15').setValue('Use o menu Destaque Acadêmico para verificar a instalação e consultar as orientações de implantação.');
-    sheet.getRange('A18:H20').setValue('Acesse o sistema pelo endereço do Aplicativo da Web após publicá-lo. Esta instalação está protegida contra uma nova preparação ou instalação.');
-    sheet.showSheet();
-    ss.setActiveSheet(sheet);
-  }
-
-  function completeInstallation_(ss) {
-    hideManagedSheets_(ss);
-    activateInstallationSheet_(ss);
-    writeState_(ss, STATES.READY);
-    clearRun_();
   }
 
   function updateInstallerSheetStatus_(ss) {
@@ -315,15 +278,18 @@ var InstallerService = (function () {
     }
 
     if (state === STATES.READY) {
-      activateInstallationSheet_(ss);
+      sheet.getRange('A11:H12').setValue('Instalação concluída nesta cópia. Use o menu Destaque Acadêmico para verificar a instalação ou consultar as orientações de implantação.')
+        .setBackground('#e7f5ec').setFontColor('#165c39');
+      sheet.getRange('A14:D15').clearContent().setValue('SISTEMA INSTALADO').setBackground('#0c5a36').setFontColor('#ffffff');
+      sheet.getRange('E14:H15').setValue('Próximo passo: publicar o Aplicativo da Web pelo Google Apps Script.');
       return;
     }
 
     var message = state === STATES.FAILED
-      ? 'A instalação anterior foi interrompida. Esta cópia pode retomar o processo pelo menu Destaque Acadêmico > Instalar Destaque Acadêmico Top+.'
+      ? 'A instalação anterior foi interrompida. Esta cópia pode retomar o processo com segurança pelo menu Destaque Acadêmico > Instalar sistema.'
       : state === STATES.INSTALLING
         ? 'Existe uma instalação em andamento. Abra novamente o assistente para acompanhar ou retomar quando necessário.'
-        : 'Cópia válida detectada. Agora use o menu Destaque Acadêmico > Instalar Destaque Acadêmico Top+.';
+        : 'Cópia válida detectada. Agora use o menu Destaque Acadêmico > Instalar sistema.';
     sheet.getRange('A11:H12').setValue(message).setBackground(state === STATES.FAILED ? '#fff0ef' : '#e7f5ec').setFontColor(state === STATES.FAILED ? '#823b35' : '#165c39');
     sheet.getRange('A14:D15').clearContent().setValue('CÓPIA VALIDADA').setBackground('#0c5a36').setFontColor('#ffffff');
     sheet.getRange('E14:H15').setValue('Abra o menu “Destaque Acadêmico” e execute o assistente de instalação.');
@@ -344,7 +310,7 @@ var InstallerService = (function () {
     return [
       { key: 'VALIDATE', label: 'Validar a cópia', detail: 'ID da matriz, estado, lock e fuso horário' },
       { key: 'BIND', label: 'Vincular a base', detail: 'Gravar o ID desta cópia para o Web App' },
-      { key: 'SCHEMA', label: 'Criar estrutura', detail: 'Criar ou migrar as 11 abas da base' },
+      { key: 'SCHEMA', label: 'Criar estrutura', detail: 'Criar ou migrar as tabelas da base' },
       { key: 'TABLES', label: 'Configurar tabelas', detail: 'Cabeçalhos, formatos e validações' },
       { key: 'DEFAULTS', label: 'Criar padrões', detail: 'Parâmetros, pacote semestral e regras' },
       { key: 'REPORTS', label: 'Preparar publicação', detail: 'Validar modelos de relatório e configurar a página pública' },
@@ -361,8 +327,6 @@ var InstallerService = (function () {
     var template = templateId_(ss);
     var run = readRun_();
     var isTemplate = Boolean(template && String(template) === String(ss.getId()));
-    var production = isProduction_(ss);
-    var prepared = isPrepared_(ss);
     return {
       appName: CONFIG.APP_NAME,
       version: CONFIG.BUILD_VERSION,
@@ -370,14 +334,13 @@ var InstallerService = (function () {
       distributionId: namedValue_(ss, cfg_().DISTRIBUTION_ID_RANGE) || cfg_().DISTRIBUTION_ID,
       spreadsheetId: ss.getId(),
       spreadsheetName: ss.getName(),
-      templatePrepared: prepared,
+      templatePrepared: Boolean(template),
       templateId: template,
       isTemplate: isTemplate,
       state: state,
-      installed: production,
-      canPrepare: !production && state !== STATES.INSTALLING,
+      installed: state === STATES.READY,
       installing: state === STATES.INSTALLING,
-      canInstall: Boolean(prepared && !production && !isTemplate && (state === STATES.NOT_INSTALLED || state === STATES.FAILED)),
+      canInstall: Boolean(template && !isTemplate && (state === STATES.NOT_INSTALLED || state === STATES.FAILED)),
       ownerEmail: ownerEmail_(ss),
       copyUrl: isTemplate ? 'https://docs.google.com/spreadsheets/d/' + encodeURIComponent(ss.getId()) + '/copy' : '',
       nextStep: run ? Number(run.nextStep || 0) : 0,
@@ -398,11 +361,11 @@ var InstallerService = (function () {
     var lock = LockService.getScriptLock();
     lock.waitLock(CONFIG.PERFORMANCE.LOCK_TIMEOUT_MS);
     try {
-      assertNotProduction_(ss);
       assertInstallableCopy_(ss);
       reconcileCopiedInstallation_(ss);
       recoverStaleRun_(ss);
       var state = readState_(ss);
+      if (state === STATES.READY) return { ok: true, done: true, state: getState() };
       if (state === STATES.INSTALLING) throw new Error('Já existe uma instalação em andamento. Aguarde alguns instantes ou reabra o assistente.');
       if (state === STATES.NOT_INSTALLED && hasManagedSheets_(ss)) {
         throw new Error('Esta cópia ainda não possui uma instalação reconhecida, mas já contém abas gerenciadas pelo sistema. Use uma cópia limpa do instalador para evitar perda de dados.');
@@ -690,7 +653,10 @@ var InstallerService = (function () {
         // Reaplica migrações defensivas sob o lock já adquirido, sem lock aninhado.
         SchemaMigrationService.ensureCurrentUnlocked();
         var finalCheck = validateAndRecordSchema_(ss);
-        completeInstallation_(ss);
+        hideManagedSheets_(ss);
+        writeState_(ss, STATES.READY);
+        clearRun_();
+        updateInstallerSheetStatus_(ss);
         return { detail: 'Instalação concluída e verificada. O sistema está pronto para implantação.', metrics: [finalCheck.metrics.sheets + ' abas', finalCheck.metrics.parameters + ' parâmetros', finalCheck.metrics.reportModels + ' modelos de relatório', finalCheck.metrics.publicFields + ' campos públicos configurados'], final: true, validation: finalCheck };
       default:
         throw new Error('Etapa de instalação inválida.');
@@ -702,9 +668,9 @@ var InstallerService = (function () {
     var lock = LockService.getScriptLock();
     lock.waitLock(CONFIG.PERFORMANCE.LOCK_TIMEOUT_MS);
     try {
-      assertNotProduction_(ss);
       assertInstallableCopy_(ss);
       var state = readState_(ss);
+      if (state === STATES.READY) return { ok: true, done: true, state: getState() };
       var run = readRun_();
       if (!run || String(run.runId) !== String(runId || '')) throw new Error('A sessão de instalação não é mais válida. Reabra o assistente.');
       if (String(run.spreadsheetId) !== String(ss.getId())) throw new Error('A instalação foi iniciada em outra planilha.');
@@ -719,7 +685,9 @@ var InstallerService = (function () {
       var stepIndex = Number(run.nextStep || 0);
       if (stepIndex >= plan.length) {
         var completed = validateAndRecordSchema_(ss);
-        completeInstallation_(ss);
+        writeState_(ss, STATES.READY);
+        clearRun_();
+        updateInstallerSheetStatus_(ss);
         return { ok: true, done: true, state: getState(), validation: completed };
       }
 
@@ -883,7 +851,6 @@ var InstallerService = (function () {
 
   return Object.freeze({
     STATES: STATES,
-    assertCanPrepare: assertCanPrepare,
     prepareOfficialTemplate: prepareOfficialTemplate,
     handleOpen: handleOpen,
     getState: getState,

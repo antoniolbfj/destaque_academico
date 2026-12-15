@@ -120,7 +120,7 @@
         }
         document.getElementById('apDataset').value = first.key;
         document.getElementById('apYear').value = String(first.year);
-        await loadWorkspace_({ dataType: first.dataType, year: first.year, semester: first.semester }, true);
+        await loadWorkspace_({ dataType: first.dataType, year: first.year, semester: first.semester, roundId: first.roundId }, true);
       } catch (error) {
         showMessage_('error', UiUtil.actionableErrorMessage(error, 'Não foi possível carregar a Mesa de Apuração.'));
         renderEmpty_('Falha ao carregar os dados da apuração.');
@@ -161,9 +161,9 @@
       return {
         dataType: state.workspace.context.dataType,
         regime: state.workspace.context.regime,
-        roundId: state.workspace.context.roundId,
         year: state.workspace.context.year,
         semester: state.workspace.context.semester,
+        roundId: state.workspace.context.roundId,
         referenceDate: state.workspace.referenceDate,
         packageId: state.workspace.criteria && state.workspace.criteria.selectedPackageId || ''
       };
@@ -183,7 +183,7 @@
         var old = state.workspace && state.workspace.dataSet ? state.workspace.dataSet.key : '';
         event.target.value = old;
       }
-      requestContextChange_({ dataType: d.dataType, year: d.year, semester: d.semester });
+      requestContextChange_({ dataType: d.dataType, year: d.year, semester: d.semester, roundId: d.roundId });
     }
 
     function onYearChange_(event) {
@@ -198,7 +198,7 @@
         renderDataSetOptions_(oldYear);
         document.getElementById('apDataset').value = state.workspace.dataSet.key;
       }
-      requestContextChange_({ dataType: d.dataType, year: d.year, semester: d.semester });
+      requestContextChange_({ dataType: d.dataType, year: d.year, semester: d.semester, roundId: d.roundId });
     }
 
     function onWorkspaceOptionChange_() {
@@ -946,7 +946,7 @@
           state.bootstrap = await ApiClient.authenticatedCall('getApurationBootstrap');
           renderBootstrap_();
           var first = (state.bootstrap.dataSets || [])[0];
-          if (first) await loadWorkspace_({ dataType:first.dataType,year:first.year,semester:first.semester }, true);
+          if (first) await loadWorkspace_({ dataType:first.dataType,year:first.year,semester:first.semester,roundId:first.roundId }, true);
           else renderEmpty_('Nenhuma base temporária disponível. Os resultados homologados permanecem nos menus Premiados e Ocorrências.');
         } else {
           state.workspace = response.workspace;
@@ -1046,7 +1046,7 @@
           return true;
         }
         var prizeRevision = state.prizeRevision;
-        state.workspace = await ApiClient.authenticatedCall('getApurationWorkspace', selected.key === key ? context : { dataType:selected.dataType, year:selected.year, semester:selected.semester });
+        state.workspace = await ApiClient.authenticatedCall('getApurationWorkspace', selected.key === key ? context : { dataType:selected.dataType, year:selected.year, semester:selected.semester,roundId:selected.roundId });
         if (prizeRevision !== state.prizeRevision) state.workspace.prizes = regularPrizes_();
         document.getElementById('apYear').value = String(selected.year);
         renderDataSetOptions_(String(selected.year));

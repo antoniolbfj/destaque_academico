@@ -218,6 +218,7 @@
         dataType: dataType,
         year: year,
         semester: semester,
+        roundId: operation === 'ATUALIZAR' && selectedSet ? selectedSet.roundId : null,
         headerRow: Number(value_('dataHeaderRow') || 1),
         files: document.getElementById('dataFiles') ? Array.prototype.slice.call(document.getElementById('dataFiles').files || []) : []
       };
@@ -260,6 +261,11 @@
       var warnings = validation.warnings || [];
       var diagnosis = validation.diagnosis || {};
       var preview = diagnosis.preview || {};
+      var matrices = diagnosis.matrixValidation || { valid: true }, blocked = matrices.valid === false;
+      var matrixBlock = blocked ? '<div class="matrix-import-block" role="alert"><strong>Importação semestral bloqueada</strong>' +
+        ((matrices.missingCourses || []).length ? '<p>Cursos sem correspondência em MATRIZES:</p><ul>' + matrices.missingCourses.map(function (name) { return '<li>' + UiUtil.escapeHtml(name) + '</li>'; }).join('') + '</ul><p>Cadastre estes cursos primeiro em Cadastros &gt; Matrizes.</p>' : '') +
+        ((matrices.inactiveCourses || []).length ? '<p>Cursos inativos em MATRIZES:</p><ul>' + matrices.inactiveCourses.map(function (name) { return '<li>' + UiUtil.escapeHtml(name) + '</li>'; }).join('') + '</ul><p>Ative estes cursos em Cadastros &gt; Matrizes antes de importar.</p>' : '') +
+        '<p>Depois, valide os arquivos novamente para liberar a importação.</p></div>' : '';
       var fileCards = (validation.files || []).map(function (file) {
         var badgeClass = (file.warningCount || 0) ? 'data-badge-warning' : 'data-badge-ok';
         return '<div class="data-file-card">' +
@@ -297,16 +303,16 @@
             var icon = warning.level === 'info' ? 'bi-info-circle' : 'bi-exclamation-triangle';
             return '<div class="data-warning-item ' + cls + '"><i class="bi ' + icon + '"></i><span>' + UiUtil.escapeHtml(warning.message) + '</span></div>';
           }).join('') + '</div>'
-        : '<div class="data-state-card data-state-ok"><i class="bi bi-check-circle"></i><span>Nenhuma inconsistência estrutural ou de preenchimento foi encontrada nos arquivos.</span></div>';
+        : (blocked ? '<div class="data-state-card"><i class="bi bi-info-circle"></i><span>Estrutura dos arquivos validada. Resolva as pendências de MATRIZES acima antes de importar.</span></div>' : '<div class="data-state-card data-state-ok"><i class="bi bi-check-circle"></i><span>Nenhuma inconsistência estrutural ou de preenchimento foi encontrada nos arquivos.</span></div>');
 
       target.innerHTML = '<div class="data-validation-summary">' +
           '<div><span>Linhas preparadas</span><strong>' + Number(validation.totalRows || 0) + '</strong></div>' +
           '<div><span>Linhas já no conjunto</span><strong>' + Number(diagnosis.existingRowCount || 0) + '</strong></div>' +
           '<div><span>Avisos</span><strong>' + warnings.length + '</strong></div>' +
-        '</div>' + contextCard + fileCards + warningList +
-        '<div class="data-validation-note"><i class="bi bi-info-circle"></i><span>O diagnóstico orienta a decisão, mas não bloqueia a operação. Você poderá manter sua escolha inicial ou adotar a operação recomendada quando houver divergência.</span></div>';
+        '</div>' + matrixBlock + contextCard + fileCards + warningList +
+        (blocked ? '' : '<div class="data-validation-note"><i class="bi bi-info-circle"></i><span>O diagnóstico orienta a decisão. Você poderá manter sua escolha inicial ou adotar a operação recomendada quando houver divergência.</span></div>');
 
-      document.getElementById('dataValidationActions').hidden = false;
+      document.getElementById('dataValidationActions').hidden = blocked;
       document.getElementById('dataImportConfirmation').hidden = true;
       document.getElementById('btnDataExecuteInline').textContent = diagnosis.operationMismatch ? 'Escolher como executar' : (warnings.length ? 'Prosseguir com os avisos' : 'Executar operação');
     }
@@ -317,6 +323,7 @@
 
     function showImportConfirmation(validation) {
       var diagnosis = validation.diagnosis || {};
+      if (diagnosis.matrixValidation && diagnosis.matrixValidation.valid === false) return;
       var warnings = validation.warnings || [];
       var box = document.getElementById('dataImportConfirmation');
       box.hidden = false;
@@ -557,6 +564,7 @@
       document.getElementById('parameterPanelActions').hidden = true;
       document.getElementById('dataPanelActions').hidden = true;
       document.getElementById('recordPanelActions').hidden = true;
+      document.getElementById('matrixPanelActions').hidden = true;
       DataImportPanelModel.state.panel.show();
       DataImportPanelModel.reset();
       UiUtil.setSideStatus(10, 'info', 'Preparando o gerenciamento de dados.');
@@ -643,7 +651,8 @@
         operation: values.operation,
         dataType: values.dataType,
         year: Number(values.year),
-        semester: values.semester ? Number(values.semester) : ''
+        semester: values.semester ? Number(values.semester) : '',
+        roundId: values.roundId
       };
     }
 
@@ -709,9 +718,10 @@
         };
 
         DataImportPanelModel.state.validation = validation;
-        DataImportPanelModel.state.validated = true;
+        DataImportPanelModel.state.validated = !(diagnosis.matrixValidation && diagnosis.matrixValidation.valid === false);
         DataImportPanelView.renderValidation(validation);
-        UiUtil.setSideStatus(100, warnings.length ? 'warning' : 'success', warnings.length ? 'Diagnóstico concluído com ' + warnings.length + ' observação(ões).' : 'Diagnóstico concluído sem inconsistências.');
+        if (!DataImportPanelModel.state.validated) UiUtil.setSideStatus(100, 'error', 'Importação bloqueada. Cadastre ou ative os cursos indicados em Matrizes e valide novamente.');
+        else UiUtil.setSideStatus(100, warnings.length ? 'warning' : 'success', warnings.length ? 'Diagnóstico concluído com ' + warnings.length + ' observação(ões).' : 'Diagnóstico concluído sem inconsistências.');
       } catch (error) {
         discardJobSilently_();
         DataImportPanelModel.state.validated = false;
@@ -803,7 +813,8 @@
           operation: 'EXCLUIR',
           dataType: item.dataType,
           year: item.year,
-          semester: item.semester || ''
+          semester: item.semester || '',
+          roundId: item.roundId
         });
         UiUtil.setSideStatus(100, 'success', Number(result.deletedRows || 0) + ' linha(s) excluída(s).');
         DataImportPanelModel.state.availableDataSets = (DataImportPanelModel.state.availableDataSets || []).filter(function (candidate) { return candidate.key !== item.key; });

@@ -160,6 +160,7 @@
       document.getElementById('authIdentityButton').hidden = true;
       document.getElementById('menuUsers').hidden = true;
       document.getElementById('menuPrizes').hidden = true;
+      document.getElementById('menuMatrices').hidden = true;
       document.getElementById('menuParameters').hidden = true;
       document.getElementById('menuManageData').hidden = true;
       document.getElementById('menuAwardees').hidden = true;
@@ -240,6 +241,7 @@
       document.getElementById('authUserProfile').textContent = authenticated ? user.profile : '';
       document.getElementById('menuUsers').hidden = !(authenticated && permissions.canManageUsers);
       document.getElementById('menuPrizes').hidden = !(authenticated && permissions.canManageCruds);
+      document.getElementById('menuMatrices').hidden = !(authenticated && permissions.canManageCruds);
       document.getElementById('menuParameters').hidden = !(authenticated && permissions.canManageCruds);
       document.getElementById('menuManageData').hidden = !(authenticated && permissions.canManageData);
       document.getElementById('menuAwardees').hidden = !(authenticated && permissions.canManageRecords);
@@ -284,6 +286,7 @@
       });
       UserPanelController.init();
       PrizePanelController.init();
+      MatrixPanelController.init();
       ParameterPanelController.init();
       DataImportPanelController.init();
       PermanentRecordPanelController.init();

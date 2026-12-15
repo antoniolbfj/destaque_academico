@@ -121,9 +121,12 @@ var PublicAwardeeService = (function () {
     PrizeDAO.list().forEach(function (prize) { prizeMap[prize.id] = prize; });
     return AwardeeDAO.list().filter(function (record) {
       return record.status === CONFIG.RECORD_STATUS.PUBLISHED || record.status === CONFIG.RECORD_STATUS.APPROVED;
-    }).map(function (record) {
+    }).map(function (record, index) {
       var prize = prizeMap[record.prizeId] || null;
-      var row = { __category: prize ? prize.category : '' };
+      var row = {
+        __category: prize ? prize.category : '',
+        __studentKey: TextUtil.text(record.ra) ? 'ra:' + TextUtil.text(record.ra).toUpperCase() : 'legacy-record-' + index
+      };
       fieldDefinitions_().forEach(function (field) {
         if (field.source === '__category') return;
         row[field.source] = record[field.source];
@@ -169,6 +172,12 @@ var PublicAwardeeService = (function () {
     return true;
   }
 
+  function courseForm_(row) {
+    var course = TextUtil.text(row.course).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+    return TextUtil.text(row.regime).toUpperCase() === 'SEMESTRAL' && course.indexOf('TECNICO') >= 0
+      ? 'concomitante' : '';
+  }
+
   function project_(row, fields) {
     var map = fieldMap_();
     var projected = {};
@@ -177,6 +186,10 @@ var PublicAwardeeService = (function () {
       if (!def) return;
       projected[key] = def.source === '__category' ? row.__category : row[def.source];
     });
+    if (fields.indexOf('curso') >= 0) {
+      var form = courseForm_(row);
+      if (form) projected.__courseForm = form;
+    }
     return projected;
   }
 
@@ -185,7 +198,7 @@ var PublicAwardeeService = (function () {
     var map = fieldMap_();
     var fields = configuration.fields.map(function (key) { return map[key]; }).filter(Boolean);
     if (!configuration.enabled) {
-      return { enabled: false, title: configuration.title, subtitle: configuration.subtitle, fields: fields, filters: [], records: [], total: 0 };
+      return { enabled: false, title: configuration.title, subtitle: configuration.subtitle, fields: fields, filters: [], records: [], students: [], total: 0 };
     }
 
     var rows = publishedRecords_();
@@ -195,6 +208,32 @@ var PublicAwardeeService = (function () {
     var visible = rows.filter(function (row) { return matches_(row, normalizedFilters, selected); });
     visible.sort(function (a, b) {
       return Number(b.year || 0) - Number(a.year || 0) || TextUtil.localeComparePt(a.name, b.name) || TextUtil.localeComparePt(a.prize, b.prize);
+    });
+
+    // O RA fica no servidor. As posições dos registros permitem a navegação
+    // pública sem enviar identificadores administrativos ou campos ocultos.
+    var histories = Object.create(null);
+    rows.forEach(function (row) {
+      if (!histories[row.__studentKey]) histories[row.__studentKey] = [];
+      histories[row.__studentKey].push(row);
+    });
+    var studentPositions = Object.create(null);
+    var students = [];
+    visible.forEach(function (row, recordIndex) {
+      var key = row.__studentKey;
+      if (studentPositions[key] === undefined) {
+        var history = histories[key].slice().sort(function (a, b) {
+          return Number(b.year || 0) - Number(a.year || 0) || Number(b.semester || 0) - Number(a.semester || 0) || TextUtil.localeComparePt(a.prize, b.prize);
+        });
+        studentPositions[key] = students.length;
+        students.push({
+          profile: project_(row, configuration.fields),
+          awardCount: history.length,
+          history: history.map(function (award) { return project_(award, configuration.fields); }),
+          recordIndexes: []
+        });
+      }
+      students[studentPositions[key]].recordIndexes.push(recordIndex);
     });
 
     var filterDefs = [];
@@ -212,6 +251,7 @@ var PublicAwardeeService = (function () {
       fields: fields,
       filters: filterDefs,
       records: visible.map(function (row) { return project_(row, configuration.fields); }),
+      students: students,
       total: visible.length
     };
   }
@@ -223,7 +263,7 @@ var PublicAwardeeService = (function () {
     var hasFilters = Object.keys(normalized).some(function (key) { return Boolean(normalized[key]); });
     if (!hasFilters) {
       var cached = PerformanceCache.getJson(cfg_().CACHE_KEY || 'TOPPLUS_PUBLIC_AWARDEE_PORTAL_V1');
-      if (cached) return cached;
+      if (cached && Array.isArray(cached.students)) return cached;
       var payload = portalPayload_({});
       PerformanceCache.putJson(cfg_().CACHE_KEY || 'TOPPLUS_PUBLIC_AWARDEE_PORTAL_V1', payload, cfg_().CACHE_TTL_SECONDS || 60);
       return payload;
@@ -245,6 +285,8 @@ var PublicAwardeeService = (function () {
       fieldDefinitions_().forEach(function (field) {
         row[field.key] = field.source === '__category' ? ((prizeMap[record.prizeId] || {}).category || '') : record[field.source];
       });
+      var form = courseForm_(record);
+      if (form) row.__courseForm = form;
       return row;
     });
     return {

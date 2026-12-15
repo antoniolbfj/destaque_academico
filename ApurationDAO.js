@@ -9,6 +9,7 @@ var ApurationDAO = (function () {
     var idx = DataImportModel.targetIndexMap(type);
     return (rows || []).filter(function (row) {
       if (Number(row[idx.ANO]) !== Number(context.year)) return false;
+      if (RoundModel.id(row[idx.ID_RODADA]) !== RoundModel.id(context.roundId)) return false;
       if (type === DataImportModel.TYPES.SEMESTRAL) return Number(row[idx.SEMESTRE]) === Number(context.semester);
       return true;
     });
@@ -31,8 +32,9 @@ var ApurationDAO = (function () {
         if (!Number.isInteger(year)) return;
         var semester = type === DataImportModel.TYPES.SEMESTRAL ? Number(row[idx.SEMESTRE]) : null;
         if (type === DataImportModel.TYPES.SEMESTRAL && semester !== 1 && semester !== 2) return;
-        var key = type + '|' + year + '|' + (semester || '');
-        if (!map[key]) map[key] = { key: key, dataType: type, year: year, semester: semester, rowCount: 0, ras: {} };
+        var roundId = RoundModel.id(row[idx.ID_RODADA]);
+        var key = type + '|' + year + '|' + (semester || '') + '|' + roundId;
+        if (!map[key]) map[key] = { key: key, dataType: type, year: year, semester: semester, roundId: roundId, rowCount: 0, ras: {} };
         map[key].rowCount++;
         var ra = DataImportModel.normalizeRa(row[idx.RA]);
         if (ra) map[key].ras[ra] = true;
@@ -44,6 +46,7 @@ var ApurationDAO = (function () {
         d.label = type === DataImportModel.TYPES.SEMESTRAL
           ? type + ' — ' + d.year + '/' + d.semester
           : type + ' — ' + d.year;
+        d.label += ' · rodada ' + d.roundId;
         all.push(d);
       });
     });

@@ -32,6 +32,7 @@ var OccurrenceService = (function () {
       var now = PermanentRecordModel.nowIso();
       var record = OccurrenceModel.validate({
         id: incomingId || Utilities.getUuid(),
+        roundId: existing ? existing.roundId : payload.roundId,
         regime: payload.regime,
         year: payload.year,
         semester: payload.semester,

@@ -7,7 +7,7 @@ var AwardeeDAO = (function () {
       h.CLASS_GROUP, h.LANGUAGE, h.AVERAGE, h.FREQUENCY, h.CLASSIFICATION_INDICATOR, h.CLASSIFICATION_VALUE,
       h.POSITION, h.JUSTIFICATION, h.STATUS, h.REGISTERED_AT, h.REGISTERED_BY_EMAIL,
       h.REGISTERED_BY_NAME, h.PUBLISHED_AT, h.PUBLISHED_BY_EMAIL, h.PUBLISHED_BY_NAME, h.APPROVED_AT,
-      h.APPROVED_BY_EMAIL, h.APPROVED_BY_NAME, h.ORIGIN, h.PACKAGE_ID, h.ADMIN_REFERENCE
+      h.APPROVED_BY_EMAIL, h.APPROVED_BY_NAME, h.ORIGIN, h.PACKAGE_ID, h.ADMIN_REFERENCE, h.ROUND_ID
     ];
   }
 
@@ -20,7 +20,7 @@ var AwardeeDAO = (function () {
       r.classificationIndicator, r.classificationValue === null ? '' : r.classificationValue,
       r.position === null ? '' : r.position, r.justification, r.status, r.registeredAt, r.registeredByEmail,
       r.registeredByName, r.publishedAt, r.publishedByEmail, r.publishedByName, r.approvedAt,
-      r.approvedByEmail, r.approvedByName, r.origin, r.packageId, r.administrativeReference
+      r.approvedByEmail, r.approvedByName, r.origin, r.packageId, r.administrativeReference, r.roundId
     ];
   }
 
@@ -40,7 +40,7 @@ var AwardeeDAO = (function () {
       var id = TextUtil.text(row[map[h.ID]]);
       if (!id) return;
       result.push(AwardeeModel.normalize({
-        id: id,
+        id: id, roundId: row[map[h.ROUND_ID]],
         prizeId: row[map[h.PRIZE_ID]], prize: row[map[h.PRIZE]], regime: row[map[h.REGIME]], year: row[map[h.YEAR]],
         semester: row[map[h.SEMESTER]], ra: row[map[h.RA]], name: row[map[h.NAME]], course: row[map[h.COURSE]],
         coursePeriod: row[map[h.COURSE_PERIOD]], classGroup: row[map[h.CLASS_GROUP]], language: row[map[h.LANGUAGE]],

@@ -30,20 +30,27 @@
           <h2 id="pubTitle">Premiados — Destaque Acadêmico</h2>
           <p id="pubSubtitle">Conheça os estudantes reconhecidos pelo Destaque Acadêmico.</p>
         </div>
-        <div class="public-total-card"><strong id="pubTotal">0</strong><span>premiações encontradas</span></div>
       </section>
       <section class="public-awardee-panel">
         <div class="public-panel-head">
-          <div><strong>Premiados</strong><small>São exibidos apenas registros publicados ou homologados.</small></div>
+          <div><strong>Consultar premiações</strong><small>São exibidos apenas registros publicados ou homologados.</small></div>
           <button id="pubReload" type="button" class="btn btn-sm btn-outline-success"><i class="bi bi-arrow-clockwise me-1"></i>Atualizar</button>
         </div>
         <div id="pubFilters" class="public-filters"></div>
         <div id="pubLoading" class="public-loading"><span class="spinner-border spinner-border-sm text-success"></span><span>Carregando premiados…</span></div>
-        <div id="pubContent" hidden></div>
       </section>
+      <div id="pubContent" class="public-dashboard" hidden></div>
       <div class="public-footnote"><i class="bi bi-shield-check"></i><span>A área pública apresenta somente as informações selecionadas pela administração do sistema.</span></div>
     </div>
   </main>
+
+  <div class="modal fade public-dashboard-modal" id="pubDetailsModal" tabindex="-1" aria-labelledby="pubDetailsTitle" aria-describedby="pubDetailsSubtitle" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable"><div class="modal-content">
+      <div class="modal-header"><div><span class="public-kicker">Detalhamento</span><h3 class="modal-title" id="pubDetailsTitle"></h3><p id="pubDetailsSubtitle"></p></div><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar detalhes"></button></div>
+      <div class="modal-body"><div id="pubDetailsContent"></div><div id="pubDetailsPagination" class="public-dashboard-pagination" hidden><span id="pubDetailsPage" aria-live="polite"></span><div><button id="pubDetailsPrevious" type="button" class="btn btn-sm btn-outline-success">Anterior</button><button id="pubDetailsNext" type="button" class="btn btn-sm btn-outline-success">Próxima</button></div></div></div>
+      <div class="modal-footer"><button id="pubDetailsBack" type="button" class="btn btn-sm btn-link text-success me-auto" hidden>Voltar à consulta</button><button type="button" class="btn btn-sm btn-outline-success" data-bs-dismiss="modal">Fechar</button></div>
+    </div></div>
+  </div>
 
   <main id="loginScreen" class="login-screen" hidden>
     <div class="container-fluid app-shell py-5">
@@ -94,6 +101,7 @@
         <button id="menuApuration" type="button" class="sidebar-item is-active"><i class="bi bi-grid-1x2-fill"></i><span>Mesa de apuração</span></button>
         <button id="menuManageData" type="button" class="sidebar-item" hidden><i class="bi bi-database-gear"></i><span>Gerenciar Dados</span></button>
         <div class="sidebar-section">Cadastros</div>
+        <button id="menuMatrices" type="button" class="sidebar-item" hidden><i class="bi bi-grid-3x3-gap"></i><span>Matrizes</span></button>
         <button id="menuPrizes" type="button" class="sidebar-item" hidden><i class="bi bi-award"></i><span>Prêmios</span></button>
         <button id="menuParameters" type="button" class="sidebar-item" hidden><i class="bi bi-sliders"></i><span>Parâmetros</span></button>
         <div class="sidebar-section">Registros</div>
@@ -295,6 +303,7 @@
     <div class="side-panel-layout">
       <section id="sidePanelStatus" class="side-panel-status" aria-live="polite"><div class="status-summary"><span id="sideStatusIcon" class="status-icon"><i class="bi bi-info-circle"></i></span><div class="side-status-copy"><strong id="sideStatusPercent" class="status-percent">0%</strong><span id="sideStatusText">Selecione uma ação.</span></div></div><div class="progress status-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div id="sideProgressBar" class="progress-bar" style="width:0%"></div></div></section>
       <section id="userPanelActions" class="side-panel-actions" aria-label="Ações de usuários"><button id="btnUserNew" type="button" class="btn btn-outline-secondary btn-sm"><i class="bi bi-person-plus me-1"></i>Novo usuário</button><button id="btnUserDelete" type="button" class="btn btn-outline-danger btn-sm" disabled><i class="bi bi-trash me-1"></i>Excluir</button><button id="btnUserSave" type="button" class="btn btn-success btn-sm" disabled><i class="bi bi-check2-circle me-1"></i>Salvar</button></section>
+      <section id="matrixPanelActions" class="side-panel-actions" aria-label="Ações de matrizes" hidden><button id="btnMatrixNew" type="button" class="btn btn-outline-secondary btn-sm"><i class="bi bi-plus-circle me-1"></i>Novo curso</button><button id="btnMatrixStatus" type="button" class="btn btn-outline-secondary btn-sm" disabled>Inativar</button><button id="btnMatrixSave" type="button" class="btn btn-success btn-sm" disabled><i class="bi bi-check2-circle me-1"></i>Salvar</button></section>
       <section id="prizePanelActions" class="side-panel-actions" aria-label="Ações de prêmios" hidden><button id="btnPrizeNew" type="button" class="btn btn-outline-secondary btn-sm"><i class="bi bi-plus-circle me-1"></i>Novo prêmio</button><button id="btnPrizeDelete" type="button" class="btn btn-outline-danger btn-sm" disabled><i class="bi bi-trash me-1"></i>Excluir</button><button id="btnPrizeSave" type="button" class="btn btn-success btn-sm" disabled><i class="bi bi-check2-circle me-1"></i>Salvar</button></section>
       <section id="parameterPanelActions" class="side-panel-actions" aria-label="Ações de parâmetros" hidden><button id="btnParameterNew" type="button" class="btn btn-outline-secondary btn-sm"><i class="bi bi-plus-circle me-1"></i>Novo parâmetro</button><button id="btnPackageNew" type="button" class="btn btn-outline-secondary btn-sm"><i class="bi bi-box-seam me-1"></i>Novo pacote</button></section>
       <section id="dataPanelActions" class="side-panel-actions" aria-label="Ações de gerenciamento de dados" hidden></section>
@@ -334,9 +343,11 @@
 
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<div class="modal fade" id="matrixConfirmation" tabindex="-1" aria-labelledby="matrixConfirmTitle" aria-describedby="matrixConfirmText" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><div class="modal-content"><div class="modal-header"><h5 class="modal-title" id="matrixConfirmTitle"></h5></div><div class="modal-body" id="matrixConfirmText"></div><div class="modal-footer"><button id="matrixConfirmCancel" type="button" class="btn btn-outline-secondary">Cancelar</button><button id="matrixConfirmAccept" type="button" class="btn btn-success">Confirmar</button></div></div></div></div>
   <?!= include_('Scripts'); ?>
   <?!= include_('UserScripts'); ?>
   <?!= include_('PrizeScripts'); ?>
+  <?!= include_('MatrixScripts'); ?>
   <?!= include_('ParameterScripts'); ?>
   <?!= include_('DataImportScripts'); ?>
   <?!= include_('PermanentRecordScripts'); ?>

@@ -15,7 +15,7 @@ var SchemaMigrationService = (function () {
       h.CLASS_GROUP, h.LANGUAGE, h.AVERAGE, h.FREQUENCY, h.CLASSIFICATION_INDICATOR, h.CLASSIFICATION_VALUE,
       h.POSITION, h.JUSTIFICATION, h.STATUS, h.REGISTERED_AT, h.REGISTERED_BY_EMAIL, h.REGISTERED_BY_NAME,
       h.PUBLISHED_AT, h.PUBLISHED_BY_EMAIL, h.PUBLISHED_BY_NAME, h.APPROVED_AT, h.APPROVED_BY_EMAIL,
-      h.APPROVED_BY_NAME, h.ORIGIN, h.PACKAGE_ID, h.ADMIN_REFERENCE
+      h.APPROVED_BY_NAME, h.ORIGIN, h.PACKAGE_ID, h.ADMIN_REFERENCE, h.ROUND_ID
     ];
   }
 
@@ -56,6 +56,7 @@ var SchemaMigrationService = (function () {
     if (sheetName === CONFIG.OCCURRENCES_SHEET_NAME && sheet.getLastRow() > 0) {
       return InstallationSchema.ensureOccurrenceScope(sheet, expectedHeaders);
     }
+    if (expectedHeaders[expectedHeaders.length - 1] === 'ID_RODADA') return InstallationSchema.ensureRoundColumn(sheet, expectedHeaders);
     var lastRow = Math.max(1, sheet.getLastRow());
     var lastColumn = Math.max(1, sheet.getLastColumn());
     var matrix = sheet.getRange(1, 1, lastRow, lastColumn).getValues();
@@ -241,6 +242,7 @@ var SchemaMigrationService = (function () {
 
   function ensureCurrentUnlocked() {
     var result = [
+      MatrixDAO.ensureStatusColumn(SpreadsheetGateway.getSheet(CONFIG.MATRICES_SHEET_NAME, true)),
       migrateSheet_(CONFIG.PRIZES_SHEET_NAME, prizeHeaders_()),
       migrateSheet_(CONFIG.AWARDEES_SHEET_NAME, awardeeHeaders_()),
       migrateSheet_(CONFIG.OCCURRENCES_SHEET_NAME, InstallationSchema.occurrenceHeaders())

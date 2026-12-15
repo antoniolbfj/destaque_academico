@@ -6,6 +6,7 @@ var DataImportEngine = (function () {
   function inContext_(type, row, context) {
     var idx = DataImportModel.targetIndexMap(type);
     if (Number(row[idx.ANO]) !== Number(context.year)) return false;
+    if (RoundModel.id(row[idx.ID_RODADA]) !== RoundModel.id(context.roundId)) return false;
     if (type === DataImportModel.TYPES.SEMESTRAL) {
       return Number(row[idx.SEMESTRE]) === Number(context.semester);
     }
@@ -19,6 +20,7 @@ var DataImportEngine = (function () {
     var target = new Array(definition.targetHeaders.length).fill('');
 
     target[targetIdx.ANO] = Number(context.year);
+    target[targetIdx.ID_RODADA] = RoundModel.id(context.roundId);
     if (type === DataImportModel.TYPES.SEMESTRAL) target[targetIdx.SEMESTRE] = Number(context.semester);
 
     definition.sourceHeaders.forEach(function (header) {
@@ -75,7 +77,7 @@ var DataImportEngine = (function () {
 
     for (var i = 0; i < definition.targetHeaders.length; i++) {
       var header = definition.targetHeaders[i];
-      if (header === 'ANO' || header === 'SEMESTRE') continue;
+      if (header === 'ANO' || header === 'SEMESTRE' || header === 'ID_RODADA') continue;
       var incoming = incomingRow[i];
       if (isBlank_(incoming)) continue;
       if (!valuesEqual_(merged[i], incoming)) {
@@ -283,8 +285,9 @@ var DataImportEngine = (function () {
       if (Number(row[idx.ANO]) !== Number(year)) return;
       var semester = definition.requiresSemester ? Number(row[idx.SEMESTRE]) : null;
       if (definition.requiresSemester && semester !== 1 && semester !== 2) return;
-      var key = definition.requiresSemester ? String(semester) : 'YEAR';
-      if (!groups[key]) groups[key] = { rowCount: 0, ras: {} };
+      var roundId = RoundModel.id(row[idx.ID_RODADA]);
+      var key = (definition.requiresSemester ? String(semester) : 'YEAR') + '|' + roundId;
+      if (!groups[key]) groups[key] = { semester: semester, roundId: roundId, rowCount: 0, ras: {} };
       groups[key].rowCount++;
       var ra = DataImportModel.normalizeRa(row[idx.RA]);
       if (ra) groups[key].ras[ra] = true;
@@ -294,7 +297,8 @@ var DataImportEngine = (function () {
       return {
         dataType: type,
         year: Number(year),
-        semester: definition.requiresSemester ? Number(key) : null,
+        semester: groups[key].semester,
+        roundId: groups[key].roundId,
         rowCount: groups[key].rowCount,
         raCount: Object.keys(groups[key].ras).length
       };

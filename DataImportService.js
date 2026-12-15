@@ -60,8 +60,9 @@ var DataImportService = (function () {
         ? 'SEMESTRAL — ' + item.year + '/' + item.semester
         : item.dataType + ' — ' + item.year;
       return {
-        key: item.dataType + '|' + item.year + '|' + (item.semester || ''),
-        label: label,
+        key: item.dataType + '|' + item.year + '|' + (item.semester || '') + '|' + item.roundId,
+        label: label + ' · rodada ' + item.roundId,
+        roundId: item.roundId,
         dataType: item.dataType,
         year: item.year,
         semester: item.semester,
@@ -77,9 +78,9 @@ var DataImportService = (function () {
     if (context.operation === DataImportModel.OPERATIONS.DELETE) {
       throw new Error('A operação EXCLUIR não utiliza arquivos de importação.');
     }
-    RecordLifecycleService.assertImportAllowed(context);
-
     return LockExecutor.withScriptLock(function () {
+      context = RoundService.forImport(context);
+      RecordLifecycleService.assertImportAllowed(context);
       var job = DataImportDAO.createStage(actor.email, context);
       return { jobId: job.id, maxChunkRows: Math.max(100, Number(CONFIG.PERFORMANCE.IMPORT_UPLOAD_CHUNK_ROWS) || 1000) };
     });
@@ -116,7 +117,9 @@ var DataImportService = (function () {
     var job = requireOwnedJob_(actor, jobId);
     var sourceRows = DataImportDAO.readStage(job);
     var existing = DataImportDAO.readTarget(job.context.dataType);
-    return DataImportEngine.diagnoseImport(job.context.dataType, existing, sourceRows, job.context);
+    var diagnosis = DataImportEngine.diagnoseImport(job.context.dataType, existing, sourceRows, job.context);
+    diagnosis.matrixValidation = MatrixService.validateImportCourses(job.context.dataType, sourceRows);
+    return diagnosis;
   }
 
   function commit(actor, jobId, executionOperation) {
@@ -132,18 +135,22 @@ var DataImportService = (function () {
 
     return LockExecutor.withScriptLock(function () {
       try {
+        job.context = RoundService.forImport(job.context);
         RecordLifecycleService.assertImportAllowed(job.context);
         var type = job.context.dataType;
         var sourceRows = DataImportDAO.readStage(job);
+        MatrixService.assertImportCourses(type, sourceRows);
         var existingForDiagnosis = DataImportDAO.readTarget(type);
         var diagnosisContext = {
           operation: operation,
           dataType: job.context.dataType,
           year: job.context.year,
-          semester: job.context.semester
+          semester: job.context.semester,
+          roundId: job.context.roundId
         };
         var diagnosis = DataImportEngine.diagnoseImport(type, existingForDiagnosis, sourceRows, diagnosisContext);
         var result;
+        RoundService.open(job.context, actor);
 
         if (operation === DataImportModel.OPERATIONS.NEW) {
           var newRows = DataImportEngine.rowsForNew(type, sourceRows, job.context);
@@ -183,6 +190,7 @@ var DataImportService = (function () {
           throw new Error('Operação de importação inválida.');
         }
 
+        result.roundId = job.context.roundId;
         return result;
       } finally {
         DataImportDAO.destroyStage(job);

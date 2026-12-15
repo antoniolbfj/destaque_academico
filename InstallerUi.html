@@ -20,7 +20,7 @@
   </style>
 </head>
 <body data-initial-mode="<?= initialMode ?>" data-installation-state="<?= installationState ?>" data-installed="<?= initialInstalled ?>">
-  <header class="head"><div><h1 id="title">Instalar Destaque Acadêmico Top+</h1><p id="subtitle">Assistente de instalação na cópia da planilha instaladora.</p></div><span class="version" id="version">v<?= buildVersion ?></span></header>
+  <header class="head"><div><h1 id="title">Instalar Destaque Acadêmico TOP+</h1><p id="subtitle">Assistente idempotente de preparação da base.</p></div><span class="version" id="version">v<?= buildVersion ?></span></header>
   <main class="body">
     <section id="intro">
       <div id="introNotice" class="notice"><strong>Cópia válida detectada.</strong> A instalação será vinculada exclusivamente a esta planilha.</div>
@@ -41,7 +41,7 @@
 
     <section id="complete" hidden>
       <div class="success">
-        <div class="success-main"><div class="icon">✓</div><h2>Instalação ativa</h2><p>Bem-vindo ao Destaque Acadêmico Top+! A aba INSTALADORA agora se chama INSTALAÇÃO ATIVA. A base está vinculada a esta cópia e suas tabelas estão ocultas.</p><div class="idem"><strong>Próximo passo</strong><p>Publique o sistema como Aplicativo da Web e guarde a URL <code>/exec</code>.</p></div></div>
+        <div class="success-main"><div class="icon">✓</div><h2>Instalação concluída</h2><p>A base foi vinculada à própria cópia, os dados padrão foram configurados e todas as verificações essenciais foram aprovadas.</p><div class="idem"><strong>Próximo passo</strong><p>Publique o sistema como Aplicativo da Web e guarde a URL <code>/exec</code>.</p></div></div>
         <div class="checks" id="checks"></div>
       </div>
     </section>

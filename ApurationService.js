@@ -6,7 +6,7 @@ var ApurationService = (function () {
     var year = DataImportModel.normalizeYear(source.year);
     var semester = source.semester === '' || source.semester === null || source.semester === undefined ? null : Number(source.semester);
     if (schema.requiresSemester && semester !== 1 && semester !== 2) throw new Error('Informe o semestre.');
-    return { dataType: type, regime: type, year: year, semester: schema.requiresSemester ? semester : null, roundId: source.roundId || 1 };
+    return { dataType: type, regime: type, year: year, semester: schema.requiresSemester ? semester : null, roundId: RoundModel.id(source.roundId) };
   }
 
   function activePrizeList_() {
@@ -38,7 +38,7 @@ var ApurationService = (function () {
     // Prêmios complementares e extraordinários não podem bloquear nem alterar
     // o estado visual da apuração acadêmica regular.
     AwardeeDAO.list().filter(function (r) {
-      return r.origin === CONFIG.AWARDEE_ORIGINS.APURATION && PermanentRecordModel.matchesRound(r, context);
+      return r.origin === CONFIG.AWARDEE_ORIGINS.APURATION && RoundModel.matches(r, context);
     }).forEach(function (r) {
       if (!map[r.ra]) map[r.ra] = [];
       map[r.ra].push(r);
@@ -169,8 +169,9 @@ var ApurationService = (function () {
     return {
       context: context,
       dataSet: {
-        key: context.dataType + '|' + context.year + '|' + (context.semester || ''),
-        label: context.dataType === 'SEMESTRAL' ? context.dataType + ' — ' + context.year + '/' + context.semester : context.dataType + ' — ' + context.year,
+        key: context.dataType + '|' + context.year + '|' + (context.semester || '') + '|' + context.roundId,
+        roundId: context.roundId,
+        label: (context.dataType === 'SEMESTRAL' ? context.dataType + ' — ' + context.year + '/' + context.semester : context.dataType + ' — ' + context.year) + ' · rodada ' + context.roundId,
         rowCount: rows.length,
         raCount: students.length
       },

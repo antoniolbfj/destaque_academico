@@ -1,50 +1,28 @@
 /** Funções públicas do instalador chamadas pelo menu e pela interface HTML. */
 function prepareOfficialInstallerTemplate() {
-  InstallerService.assertCanPrepare();
-  var ui = SpreadsheetApp.getUi();
-  var choice = ui.alert('Preparar Planilha Instaladora', 'Esta operação apaga o conteúdo da planilha e exclui todas as abas existentes, mantendo somente uma nova aba INSTALADORA. Deseja continuar?', ui.ButtonSet.YES_NO);
-  if (choice !== ui.Button.YES) return;
   var state = InstallerService.prepareOfficialTemplate();
-  refreshTopPlusMenu_();
-  ui.alert('Planilha instaladora preparada', 'A aba INSTALADORA está pronta. Faça uma cópia desta planilha antes de executar Instalar Destaque Acadêmico Top+.', ui.ButtonSet.OK);
+  SpreadsheetApp.getUi().alert('Instalador preparado', 'A planilha foi preparada como matriz oficial do instalador. Distribua somente esta matriz e nunca execute a instalação nela.', SpreadsheetApp.getUi().ButtonSet.OK);
   return state;
 }
 
 function showInstaller() {
   var state = InstallerService.getState();
-  if (state.installed) {
-    SpreadsheetApp.getUi().alert('Instalação bloqueada', 'Esta planilha já possui uma instalação em produção. Uma nova instalação não é permitida.', SpreadsheetApp.getUi().ButtonSet.OK);
-    return;
-  }
   if (!state.templatePrepared) {
-    SpreadsheetApp.getUi().alert('Planilha não preparada', 'Use Preparar Planilha Instaladora e faça uma cópia antes de instalar o sistema.', SpreadsheetApp.getUi().ButtonSet.OK);
+    SpreadsheetApp.getUi().alert('Instalador não preparado', 'Esta planilha não contém a identificação segura da matriz oficial.', SpreadsheetApp.getUi().ButtonSet.OK);
     return;
   }
   if (state.isTemplate) {
-    SpreadsheetApp.getUi().alert('Instalação bloqueada', 'Esta é a planilha instaladora original. Clique em FAZER UMA CÓPIA na aba INSTALADORA e execute o instalador dentro da cópia.', SpreadsheetApp.getUi().ButtonSet.OK);
+    SpreadsheetApp.getUi().alert('Instalação bloqueada', 'Esta é a planilha original do instalador. Clique em FAZER UMA CÓPIA na aba INSTALAÇÃO e execute o instalador dentro da cópia.', SpreadsheetApp.getUi().ButtonSet.OK);
     return;
   }
-  showInstallerDialog_(state, 'INSTALL');
-}
-
-function showInstallationStatus() {
-  var state = InstallerService.getState();
-  if (!state.installed) {
-    SpreadsheetApp.getUi().alert('Instalação pendente', 'Conclua a instalação antes de verificar uma instalação ativa.', SpreadsheetApp.getUi().ButtonSet.OK);
-    return;
-  }
-  showInstallerDialog_(state, 'INSTALL');
-}
-
-function showInstallerDialog_(state, mode) {
   var template = HtmlService.createTemplateFromFile('InstallerUi');
-  template.initialMode = mode;
+  template.initialMode = 'INSTALL';
   template.ownerEmail = state.ownerEmail || 'Não identificado';
   template.buildVersion = state.version || CONFIG.BUILD_VERSION || '';
   template.schemaVersion = state.schemaVersion || (CONFIG.INSTALLATION || {}).SCHEMA_VERSION || '';
   template.installationState = state.state || 'NOT_INSTALLED';
   template.initialInstalled = state.installed ? 'true' : 'false';
-  SpreadsheetApp.getUi().showModalDialog(template.evaluate().setWidth(920).setHeight(760), CONFIG.APP_NAME + (mode === 'GUIDE' ? ' — implantação' : ' — instalação'));
+  SpreadsheetApp.getUi().showModalDialog(template.evaluate().setWidth(920).setHeight(760), CONFIG.APP_NAME + ' — instalação');
 }
 
 function showDeploymentGuide() {
@@ -53,7 +31,14 @@ function showDeploymentGuide() {
     SpreadsheetApp.getUi().alert('Instalação pendente', 'Conclua a instalação antes de publicar o Aplicativo da Web.', SpreadsheetApp.getUi().ButtonSet.OK);
     return;
   }
-  showInstallerDialog_(state, 'GUIDE');
+  var template = HtmlService.createTemplateFromFile('InstallerUi');
+  template.initialMode = 'GUIDE';
+  template.ownerEmail = state.ownerEmail || 'Não identificado';
+  template.buildVersion = state.version || CONFIG.BUILD_VERSION || '';
+  template.schemaVersion = state.schemaVersion || (CONFIG.INSTALLATION || {}).SCHEMA_VERSION || '';
+  template.installationState = state.state || 'READY';
+  template.initialInstalled = 'true';
+  SpreadsheetApp.getUi().showModalDialog(template.evaluate().setWidth(920).setHeight(760), CONFIG.APP_NAME + ' — implantação');
 }
 
 function getInstallerBootstrap() {
@@ -72,11 +57,7 @@ function beginTopPlusInstallation(payload) {
 }
 
 function runTopPlusInstallationStep(runId) {
-  var result = InstallerService.runInstallationStep(runId);
-  if (result.done) {
-    try { refreshTopPlusMenu_(); } catch (error) { console.warn(error); }
-  }
-  return result;
+  return InstallerService.runInstallationStep(runId);
 }
 
 function verifyTopPlusInstallation() {

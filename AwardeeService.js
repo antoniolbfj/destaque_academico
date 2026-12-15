@@ -40,6 +40,7 @@ var AwardeeService = (function () {
       var now = PermanentRecordModel.nowIso();
       var record = AwardeeModel.validate({
         id: incomingId || Utilities.getUuid(),
+        roundId: existing ? existing.roundId : payload.roundId,
         prizeId: prize.id,
         origin: existing ? existing.origin : (payload.origin || CONFIG.AWARDEE_ORIGINS.APURATION),
         prize: prize.description,

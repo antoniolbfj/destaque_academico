@@ -117,7 +117,7 @@ var LifecycleBatchService = (function () {
 
   function start(actor, payload, nextStatus) {
     AuthorizationService.requireManageRecords(actor);
-    var context = PermanentRecordModel.normalizeContext({ regime: payload && (payload.regime || payload.dataType), year: payload && payload.year, semester: payload && payload.semester });
+    var context = RoundModel.context({ regime: payload && (payload.regime || payload.dataType), year: payload && payload.year, semester: payload && payload.semester, roundId: payload && payload.roundId });
     var target = PermanentRecordModel.normalizeStatus(nextStatus);
     var expected = target === CONFIG.RECORD_STATUS.PUBLISHED ? CONFIG.RECORD_STATUS.UNDER_REVIEW :
       (target === CONFIG.RECORD_STATUS.APPROVED ? CONFIG.RECORD_STATUS.PUBLISHED : '');
@@ -125,15 +125,16 @@ var LifecycleBatchService = (function () {
     return LockExecutor.withScriptLock(function () {
       var previous = LifecycleBatchDAO.getJob();
       if (previous && !previous.done) {
-        if (PermanentRecordModel.contextKey(previous.context) !== PermanentRecordModel.contextKey(context) || previous.target !== target) {
+        if (RoundModel.key(previous.context) !== RoundModel.key(context) || previous.target !== target) {
           throw new Error('Conclua o processamento em lotes que já está em andamento antes de iniciar outro contexto.');
         }
         return progress_(previous);
       }
+      RoundService.requireRound(context);
       var awardees = AwardeeDAO.list({ bypassCache: true }).filter(function (r) {
-        return r.origin === CONFIG.AWARDEE_ORIGINS.APURATION && PermanentRecordModel.matchesContext(r, context);
+        return r.origin === CONFIG.AWARDEE_ORIGINS.APURATION && RoundModel.matches(r, context);
       });
-      var occurrences = OccurrenceDAO.list({ bypassCache: true }).filter(function (r) { return PermanentRecordModel.matchesContext(r, context); });
+      var occurrences = OccurrenceDAO.list({ bypassCache: true }).filter(function (r) { return RoundModel.matches(r, context); });
       var records = awardees.concat(occurrences);
       if (!records.length) throw new Error('Registre ao menos uma premiação ou ocorrência antes de avançar o resultado.');
       if (records.some(function (r) { return r.status !== expected && r.status !== target; })) {
@@ -143,7 +144,7 @@ var LifecycleBatchService = (function () {
       // os registros, mas falhou antes de limpar a base ou devolver a resposta.
       var id = Utilities.getUuid().replace(/-/g, '');
       var job = { id: id, context: context, target: target, expected: expected,
-        workspaceContext: { dataType: context.regime, year: context.year, semester: context.semester,
+        workspaceContext: { dataType: context.regime, year: context.year, semester: context.semester, roundId: context.roundId,
           referenceDate: TextUtil.text(payload.referenceDate), packageId: TextUtil.text(payload.packageId) },
         actorEmail: actor.email, actorName: actor.name, timestamp: PermanentRecordModel.nowIso(),
         awardees: LifecycleBatchDAO.describe(CONFIG.AWARDEES_SHEET_NAME, Object.keys(CONFIG.AWARDEE_HEADERS).map(function (k) { return CONFIG.AWARDEE_HEADERS[k]; })),
@@ -161,6 +162,7 @@ var LifecycleBatchService = (function () {
     return (!awardee || TextUtil.text(row[map[h.ORIGIN]]) === CONFIG.AWARDEE_ORIGINS.APURATION) &&
       TextUtil.text(row[map[h.ID]]) && TextUtil.text(row[map[h.REGIME]]) === job.context.regime &&
       Number(row[map[h.YEAR]]) === job.context.year &&
+      RoundModel.id(row[map[h.ROUND_ID]]) === RoundModel.id(job.context.roundId) &&
       (job.context.regime !== 'SEMESTRAL' || Number(row[map[h.SEMESTER]]) === job.context.semester);
   }
 
@@ -205,7 +207,7 @@ var LifecycleBatchService = (function () {
       var map = SheetDAO.headerMap(job.data.headers);
       var rows = LifecycleBatchDAO.readBlock(job.data, job.offset, BATCH_SIZE);
       var kept = rows.filter(function (row) {
-        return Number(row[map.ANO]) !== job.context.year ||
+        return RoundModel.id(row[map.ID_RODADA]) !== RoundModel.id(job.context.roundId) || Number(row[map.ANO]) !== job.context.year ||
           (job.context.regime === 'SEMESTRAL' && Number(row[map.SEMESTRE]) !== job.context.semester);
       });
       LifecycleBatchDAO.writeBlock(stage, job.keptRows, kept);
@@ -250,6 +252,7 @@ var LifecycleBatchService = (function () {
           throw new Error('A quantidade de registros mudou durante o processamento.');
         }
         if (job.target === CONFIG.RECORD_STATUS.APPROVED) LifecycleBatchDAO.removeStage(job);
+        RoundService.setStatus(job.context, job.target, job.timestamp);
         AwardeeDAO.invalidateCache();
         OccurrenceDAO.invalidateCache();
         job.done = true;

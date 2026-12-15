@@ -30,7 +30,7 @@ var DataImportModel = (function () {
     targetHeaders: Object.freeze([
       'ANO', 'RA', 'NOME COMPLETO', 'CURSO', 'PERÍODO', 'TURMA', 'DISCIPLINA',
       'FREQUÊNCIA GLOBAL (%)', 'SOMATÓRIO 1º TRIMESTRE', 'SOMATÓRIO 2º TRIMESTRE',
-      'SOMATÓRIO 3º TRIMESTRE', 'SOMATÓRIO RECUPERAÇÃO FINAL'
+      'SOMATÓRIO 3º TRIMESTRE', 'SOMATÓRIO RECUPERAÇÃO FINAL', 'ID_RODADA'
     ]),
     requiredFields: Object.freeze(['RA', 'NOME COMPLETO', 'CURSO', 'PERÍODO', 'TURMA', 'DISCIPLINA']),
     numericSourceFields: Object.freeze([
@@ -54,7 +54,7 @@ var DataImportModel = (function () {
       'ANO', 'SEMESTRE', 'RA', 'Nome', 'Sexo', 'Data nascimento', 'Processo Seletivo/Vestibular',
       'Grupo de Concorrência', 'Curso', 'Campus', 'Data da matrícula', 'Data da última matricula',
       'Movimento atual', 'Período', 'Disciplina', 'Período letivo (Ano/Semestre)',
-      'Situação', 'Total da nota', 'Conceito final', 'Resultado'
+      'Situação', 'Total da nota', 'Conceito final', 'Resultado', 'ID_RODADA'
     ]),
     requiredFields: Object.freeze(['RA', 'Nome', 'Curso', 'Período', 'Disciplina']),
     numericSourceFields: Object.freeze(['Período', 'Total da nota'])
@@ -75,7 +75,7 @@ var DataImportModel = (function () {
       'ANO', 'RA', 'Nome', 'Sexo', 'Data nascimento', 'Processo Seletivo/Vestibular',
       'Grupo de Concorrência', 'Curso', 'Campus', 'Data da matrícula', 'Data da última matricula',
       'Movimento atual', 'Período', 'Disciplina', 'Período letivo (Ano/Semestre)',
-      'Situação', 'Total da nota', 'Conceito final', 'Resultado'
+      'Situação', 'Total da nota', 'Conceito final', 'Resultado', 'ID_RODADA'
     ]),
     requiredFields: Object.freeze(['RA', 'Nome', 'Curso', 'Período', 'Disciplina']),
     numericSourceFields: Object.freeze(['Período', 'Total da nota'])
@@ -120,7 +120,8 @@ var DataImportModel = (function () {
       operation: operation,
       dataType: type,
       year: year,
-      semester: definition.requiresSemester ? semester : null
+      semester: definition.requiresSemester ? semester : null,
+      roundId: source.roundId === '' || source.roundId === null || source.roundId === undefined ? null : RoundModel.id(source.roundId)
     };
   }
 

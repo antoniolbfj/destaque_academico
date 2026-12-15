@@ -178,6 +178,7 @@ var ManualAwardeeService = (function () {
       });
       if (duplicate) throw new Error('Já existe esse prêmio extraordinário para o estudante no ano informado.');
 
+      if (existing) candidate.roundId = existing.roundId;
       applyAudit_(candidate, existing, actor, targetStatus);
       AwardeeDAO.save(candidate);
       return getWorkspace(actor);

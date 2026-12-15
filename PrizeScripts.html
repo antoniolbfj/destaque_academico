@@ -97,7 +97,7 @@
     async function open(){
       if(!AppModel.state.permissions||!AppModel.state.permissions.canManageCruds)return;
       document.getElementById('sidePanelTitle').textContent='Prêmios';
-      document.getElementById('userPanelActions').hidden=true;document.getElementById('prizePanelActions').hidden=false;document.getElementById('parameterPanelActions').hidden=true;document.getElementById('dataPanelActions').hidden=true;document.getElementById('recordPanelActions').hidden=true;
+      document.getElementById('userPanelActions').hidden=true;document.getElementById('prizePanelActions').hidden=false;document.getElementById('parameterPanelActions').hidden=true;document.getElementById('dataPanelActions').hidden=true;document.getElementById('recordPanelActions').hidden=true;document.getElementById('matrixPanelActions').hidden=true;
       PrizePanelModel.state.panel.show();PrizePanelModel.resetList();UiUtil.setSideStatus(12,'info','Carregando prêmios.');PrizePanelView.setBusy(true);
       try{PrizePanelModel.state.context=await ApiClient.authenticatedCall('getPrizeAdminContext');PrizePanelView.render();UiUtil.setSideStatus(100,'success',String((PrizePanelModel.state.context.prizes||[]).length)+' prêmio(s) cadastrado(s).');}
       catch(error){UiUtil.setSideStatus(0,'error',UiUtil.actionableErrorMessage(error,'Não foi possível carregar os prêmios.'));}
